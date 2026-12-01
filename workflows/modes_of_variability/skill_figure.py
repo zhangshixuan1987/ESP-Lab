@@ -71,7 +71,8 @@ def plot_mode_skill_figure(
 
     nrow, ncol = len(rows), len(metric_specs)
     legend_inches = 0.3  # one-row legend below the x-axis label
-    fig_height = (nrow * settings["row_height"] + settings["top_inches"]
+    top_inches = settings["top_inches"] + 0.25 * title.count("\n")  # room for each extra title line
+    fig_height = (nrow * settings["row_height"] + top_inches
                   + settings["bottom_inches"] + legend_inches)
     fig, axes = plt.subplots(nrow, ncol, figsize=(settings["fig_width"], fig_height), squeeze=False)
     any_nmme = False
@@ -152,5 +153,5 @@ def plot_mode_skill_figure(
     fig.suptitle(title, fontsize=fontz * 1.15, fontweight="bold", y=1.0 - 0.12 / fig_height)
     # tight_layout keeps the x-axis labels inside the rect; reserve only the legend row below it.
     fig.tight_layout(rect=[0.02, (legend_inches + 0.1) / fig_height, 0.99,
-                           1.0 - settings["top_inches"] / fig_height])
+                           1.0 - top_inches / fig_height])
     return fig
