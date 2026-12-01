@@ -33,6 +33,20 @@ def _values(ds, name: str, size: int) -> np.ndarray:
     return np.pad(values, (0, max(0, size - values.size)), constant_values=np.nan)[:size]
 
 
+def _monthly_ylim(ylim, datasets, metric, size):
+    """Widen the seasonal axis range to fit monthly skill (lead 1 is often
+    beyond it), on the same 0.1 grid; ACC never above 1."""
+    values = np.concatenate([
+        _values(ds, name, size) for ds in datasets
+        for name in (metric, f"{metric}_min", f"{metric}_max") if name in ds
+    ] or [np.array([np.nan])])
+    if not np.isfinite(values).any():
+        return ylim
+    low = min(ylim[0], np.floor((np.nanmin(values) - 0.02) * 10) / 10)
+    high = max(ylim[1], np.ceil((np.nanmax(values) + 0.02) * 10) / 10)
+    return low, (min(high, 1.0) if metric == "corr" else high)
+
+
 def plot_mode_skill_figure(
     rows: Sequence[Mapping[str, Any]],
     *,
@@ -44,6 +58,7 @@ def plot_mode_skill_figure(
     significance_level: float = 0.1,
     nmme_label: str | None = None,
     nmme_range_label: str | None = None,
+    monthly_rows: Sequence[Mapping[str, Any]] = (),
 ):
     """Draw the skill figure and return it.
 
@@ -53,6 +68,11 @@ def plot_mode_skill_figure(
     dataset also ``corr_min``/``corr_max``/``rmse_min``/``rmse_max`` (NaN
     beyond the leads NMME covers). ``metric_specs`` is ``[(corr, label,
     ylim), (rmse, label, ylim)]``.
+
+    ``monthly_rows`` are drawn below, as in the ELI/Niño3.4 figures' "ALL init
+    average" row: ``{"label", "scores", "leads": [1, 2, ...], "nmme"}`` with
+    skill along monthly leads. Their ACC markers stay open: an averaged p value
+    is not a significance test.
     """
     fontz = settings["font_size"]
     title_fontz = fontz * settings["title_font_scale"]
@@ -69,7 +89,8 @@ def plot_mode_skill_figure(
         return dict(color=colors.get(model, "tab:gray"), linestyle=linestyles.get(model, "-"),
                     linewidth=line_width)
 
-    nrow, ncol = len(rows), len(metric_specs)
+    all_rows = [(row, False) for row in rows] + [(row, True) for row in monthly_rows]
+    nrow, ncol = len(all_rows), len(metric_specs)
     legend_inches = 0.3  # one-row legend below the x-axis label
     top_inches = settings["top_inches"] + 0.25 * title.count("\n")  # room for each extra title line
     fig_height = (nrow * settings["row_height"] + top_inches
@@ -77,9 +98,9 @@ def plot_mode_skill_figure(
     fig, axes = plt.subplots(nrow, ncol, figsize=(settings["fig_width"], fig_height), squeeze=False)
     any_nmme = False
 
-    for row_index, row in enumerate(rows):
-        npos = len(row["target_months"])
-        position = np.arange(1, npos + 1)
+    for row_index, (row, monthly) in enumerate(all_rows):
+        npos = len(row["leads"] if monthly else row["target_months"])
+        position = np.asarray(row["leads"], dtype=float) if monthly else np.arange(1, npos + 1)
         nmme = row.get("nmme")
         for col, (metric, _, ylim) in enumerate(metric_specs):
             ax = axes[row_index, col]
@@ -89,6 +110,10 @@ def plot_mode_skill_figure(
                 ax.set_title(headers[metric], loc="center", fontsize=title_fontz)
 
             sources = [(model, row["scores"][model]) for model in models if model in row["scores"]]
+            base_ylim = ylim  # the mode's configured range decides the reference line
+            if monthly and ylim is not None:
+                ylim = _monthly_ylim(ylim, [row["scores"][model] for model, _ in sources]
+                                     + ([nmme] if nmme is not None else []), metric, npos)
             if nmme is not None:
                 any_nmme = True
                 low, high = _values(nmme, f"{metric}_min", npos), _values(nmme, f"{metric}_max", npos)
@@ -105,7 +130,8 @@ def plot_mode_skill_figure(
                     pvalues = _values(ds, "pval", npos)
                     ax.plot(position, values, **line, marker=marker, markersize=marker_size,
                             markerfacecolor="none", label=label, zorder=3)
-                    significant = np.where(np.isfinite(pvalues) & (pvalues < significance_level), values, np.nan)
+                    significant = np.where(
+                        (not monthly) & np.isfinite(pvalues) & (pvalues < significance_level), values, np.nan)
                     ax.plot(position, significant, color=line["color"], linestyle="none", marker=marker,
                             markersize=marker_size, zorder=4)
                 else:
@@ -113,13 +139,18 @@ def plot_mode_skill_figure(
                             label=label, zorder=3)
 
             reference = references[metric]
-            if metric == "corr" and ylim is not None and ylim[1] <= reference:
+            if metric == "corr" and base_ylim is not None and base_ylim[1] <= reference:
                 reference = 0.0  # e.g. NAO/EA/SCA: the 0.5 line would sit on the top edge
             ax.axhline(reference, color=settings["reference_color"],
                        linewidth=settings["reference_line_width"])
-            ax.set_xticks(position)
-            ax.set_xticklabels(lead_season_ticklabels(row["target_months"]))
-            ax.set_xlim(0.5, npos + 0.5)
+            if monthly:
+                ax.set_xticks(np.arange(1, position.max() + 1, 2))
+                ax.set_xticks(np.arange(2, position.max() + 1, 2), minor=True)
+                ax.set_xlim(0.5, position.max() + 0.5)
+            else:
+                ax.set_xticks(position)
+                ax.set_xticklabels(lead_season_ticklabels(row["target_months"]))
+                ax.set_xlim(0.5, npos + 0.5)
             if ylim is not None:
                 ax.set_ylim(*ylim)
             if metric == "corr":
@@ -131,7 +162,8 @@ def plot_mode_skill_figure(
             ax.grid(settings["show_grid"], which="both", color="0.82", linewidth=0.6)
             ax.set_ylabel(ylabels[metric], fontsize=tick_fontz)
             if row_index == nrow - 1:
-                ax.set_xlabel(settings["xlabel"], fontsize=tick_fontz)
+                xlabel = settings["monthly_xlabel"] if monthly else settings["xlabel"]
+                ax.set_xlabel(xlabel, fontsize=tick_fontz)
 
     # nRMSE lines carry filled markers, so their handles show line and marker.
     handles, labels = axes[0, ncol - 1].get_legend_handles_labels()

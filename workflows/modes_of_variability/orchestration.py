@@ -34,6 +34,7 @@ def _base_argv(settings: Mapping[str, object], sources: list[str]) -> list[str]:
         "--eof-reference-start-year", str(eof0),
         "--eof-reference-end-year", str(eof1),
         "--monthly-nlead", str(settings["monthly_nlead"]),
+        "--psl-frequency", str(settings.get("psl_frequency", "seasonal")),
         "--target-dlat", str(settings["target_dlat"]),
         "--target-dlon", str(settings["target_dlon"]),
         "--regrid-method", str(settings.get("regrid_method", "conservative")),
@@ -86,7 +87,9 @@ def _processor_args(
 def _smyle_benchmark_issues(
     settings: Mapping[str, object],
 ) -> tuple[str, str, dict[int, list[str]]]:
-    mode_settings = analysis.mode_settings(str(settings["mode"]))
+    mode_settings = analysis.mode_settings(
+        str(settings["mode"]), psl_frequency=str(settings.get("psl_frequency", "seasonal"))
+    )
     field = str(mode_settings.get(
         "archive_field", "TS" if mode_settings["field"] == "SST" else mode_settings["field"]
     ))
@@ -233,3 +236,20 @@ def ensure_mode_products(settings: Mapping[str, object]) -> dict[str, object]:
         "teleconnection_products": teleconnection_status,
         "manifest": str(Path(effective["outdir"]) / "tmp" / "_manifests" / "modes_manifest.json"),
     }
+
+
+def ensure_monthly_mode_products(settings: Mapping[str, object]) -> dict[str, object]:
+    """Ensure the monthly-mean indices used for monthly skill.
+
+    SST modes are processed from monthly means, so their standard products
+    already hold monthly leads and nothing is built. Pressure modes get a
+    separate monthly variant (``*_monthly`` index files, observed EOF references
+    from monthly means) next to the seasonal products, which are untouched.
+    Global teleconnection maps stay seasonal-only.
+    """
+    mode = str(settings["mode"]).upper().strip()
+    if mode not in analysis.PRESSURE_MODES:
+        return {"mode": mode, "monthly": "standard products (monthly SST indices)", "processor_runs": 0}
+    return ensure_mode_products(
+        dict(settings, psl_frequency="monthly", ensure_global_teleconnections=False)
+    )

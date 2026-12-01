@@ -581,7 +581,10 @@ def write_manifest(
         "created": datetime.now(timezone.utc).isoformat(),
         "processing_script": "scripts/run_process_modes_of_variability.py",
         "sources": args.sources,
-        "modes": mode_configs,
+        "modes": {
+            modes_analysis.manifest_mode_key(mode, settings): settings
+            for mode, settings in mode_configs.items()
+        },
         "init_months": args.init_months,
         "years": [args.start_year, args.end_year],
         "hindcast_initialization_years": [args.start_year, args.end_year],
@@ -760,7 +763,10 @@ def configured_mode_settings(
 ) -> dict[str, dict[str, object]]:
     """Return mode settings with the run's observation contracts applied."""
     settings_by_mode = {
-        mode: modes_analysis.mode_settings(mode) for mode in args.modes
+        mode: modes_analysis.mode_settings(
+            mode, psl_frequency=getattr(args, "psl_frequency", "seasonal")
+        )
+        for mode in args.modes
     }
     for settings in settings_by_mode.values():
         if settings["field"] == "PSL":
@@ -826,12 +832,13 @@ def expected_products(args: argparse.Namespace) -> dict[str, dict[str, str]]:
                 modes_analysis.grid_token(args.target_dlat, args.target_dlon),
                 settings, args.legacy_nao_layout,
             )
+            mode_key = modes_analysis.manifest_mode_key(mode, settings)
             key = (
                 "era5" if args.legacy_nao_layout and source == "obs"
                 else source_init_prefix(output_source, init_month)
                 if args.legacy_nao_layout
-                else f"{mode}:reference" if source == "obs"
-                else f"{mode}:{source_init_prefix(output_source, init_month)}"
+                else f"{mode_key}:reference" if source == "obs"
+                else f"{mode_key}:{source_init_prefix(output_source, init_month)}"
             )
             products[key] = {
                 "field": str(field_path),
@@ -892,7 +899,8 @@ def run(args: argparse.Namespace) -> Path | None:
                     force_field=args.force and str(field_path) not in materialized_fields,
                 )
                 materialized_fields.add(str(field_path))
-                key = "era5" if args.legacy_nao_layout else f"{mode}:reference"
+                mode_key = modes_analysis.manifest_mode_key(mode, settings)
+                key = "era5" if args.legacy_nao_layout else f"{mode_key}:reference"
                 products[key] = product
 
             for source in modes_analysis.MODEL_SOURCES:
@@ -916,7 +924,8 @@ def run(args: argparse.Namespace) -> Path | None:
                     key = (
                         source_init_prefix(output_source, init_month)
                         if args.legacy_nao_layout
-                        else f"{mode}:{source_init_prefix(output_source, init_month)}"
+                        else f"{modes_analysis.manifest_mode_key(mode, settings)}:"
+                        f"{source_init_prefix(output_source, init_month)}"
                     )
                     products[key] = product
 

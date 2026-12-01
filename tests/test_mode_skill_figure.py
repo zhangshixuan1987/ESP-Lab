@@ -81,3 +81,17 @@ def test_acc_reference_falls_back_to_zero_when_off_axis():
         )
         acc_axis = fig.axes[0]
         assert [line.get_ydata()[0] for line in acc_axis.lines if len(line.get_xdata()) == 2] == [expected]
+
+
+def test_monthly_row_uses_the_same_acc_reference_as_seasonal_rows():
+    rows = [{"label": "MAY init", "scores": {m: _scores() for m in MODELS}, "target_months": [7, 10, 1, 4, 7, 10, 1]}]
+    monthly = xr.Dataset({"corr": ("L", np.linspace(0.6, 0.0, 24)), "rmse": ("L", np.full(24, 1.0))},
+                         coords={"L": np.arange(1, 25)})
+    fig = plot_mode_skill_figure(
+        rows, models=MODELS, display_names=NAMES, metric_specs=figure_config.metric_specs("NAO"),
+        settings=figure_config.build_figure_setup("NAO")["skill"], title="t",
+        monthly_rows=[{"label": "m", "scores": {m: monthly for m in MODELS}, "leads": list(range(1, 25))}],
+    )
+    seasonal_acc, monthly_acc = fig.axes[0], fig.axes[2]
+    refs = [[line.get_ydata()[0] for line in ax.lines if len(line.get_xdata()) == 2] for ax in (seasonal_acc, monthly_acc)]
+    assert refs == [[0.0], [0.0]]   # NAO: 0 in every ACC panel, even though the monthly axis widens to 0.6

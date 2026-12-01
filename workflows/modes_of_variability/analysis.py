@@ -132,6 +132,19 @@ PRESSURE_MODES = {
     "NAM", "NAO", "SAM", "PSA1", "PSA2", "PNA", "NPO", "EA", "SCA",
 }
 TEMPERATURE_MODES = {"PDO", "NPGO", "AMO"}
+PSL_FREQUENCIES = ("seasonal", "monthly")
+
+
+def monthly_variant(settings: dict[str, object]) -> bool:
+    """True for the monthly-mean variant of a pressure mode (separate products)."""
+    return settings["field"] == "PSL" and settings["frequency"] == "monthly"
+
+
+def manifest_mode_key(mode: str, settings: dict[str, object]) -> str:
+    """Manifest key for a mode: ``NAO``, or ``NAO_monthly`` for the monthly variant."""
+    return f"{mode}_monthly" if monthly_variant(settings) else mode
+
+
 FIXED_BASIS_PROJECTION_MASK_VERSION = "reference_ocean_zero_anomaly_v1"
 WRITE_GLOBAL_TELECONNECTIONS_IN_INDEX_PRODUCTS = False
 
@@ -166,6 +179,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--clim-end", type=int, default=DEFAULT_CLIMATOLOGY_END_YEAR)
     parser.add_argument("--monthly-nlead", type=int, default=24)
+    parser.add_argument(
+        "--psl-frequency", choices=PSL_FREQUENCIES, default="seasonal",
+        help=(
+            "Time averaging for pressure (PSL) modes: 'seasonal' (3-month means, the "
+            "standard products) or 'monthly' (monthly means, written to separate "
+            "*_monthly index files for monthly skill). SST modes are always monthly."
+        ),
+    )
     parser.add_argument("--target-dlat", type=float, default=2.5)
     parser.add_argument("--target-dlon", type=float, default=2.5)
     parser.add_argument("--regrid-method", default="conservative")
@@ -616,7 +637,15 @@ def nmme_field_dataset(
     return dataset
 
 
-def mode_settings(mode: str) -> dict[str, object]:
+def mode_settings(mode: str, psl_frequency: str = "seasonal") -> dict[str, object]:
+    """Processing settings for one mode.
+
+    Pressure modes use seasonal means by default; ``psl_frequency="monthly"``
+    selects the monthly-mean variant (its own fields, EOF references and index
+    files). SST modes are always processed from monthly means.
+    """
+    if psl_frequency not in PSL_FREQUENCIES:
+        raise ValueError(f"psl_frequency must be one of {PSL_FREQUENCIES}, got {psl_frequency!r}")
     mode = mode.upper()
     domain_mode = MODE_ORIGIN_DOMAIN.get(mode, mode)
     domain = load_regions_specs()[domain_mode]["domain"]
@@ -632,7 +661,7 @@ def mode_settings(mode: str) -> dict[str, object]:
         "lat_n": float(lat_n),
         "field": field,
         "archive_field": "PSL" if field == "PSL" else "TS",
-        "frequency": "seasonal" if field == "PSL" else "monthly",
+        "frequency": psl_frequency if field == "PSL" else "monthly",
         "obs_product": "ERA5" if field == "PSL" else "HadISST2",
         "obs_var": "psl" if field == "PSL" else "sst",
         "units": "hPa" if field == "PSL" else "degC",
@@ -1975,10 +2004,11 @@ def product_paths(
     if legacy:
         index_name = "era5_nao_reference.nc" if source == "obs" else f"{source_name}{init_token}_nao.nc"
         return field_path, source_root / "indices" / index_name
+    variant = "_monthly" if monthly_variant(settings) else ""
     index_name = (
-        f"{source_name}_{mode.lower()}_reference.nc"
+        f"{source_name}_{mode.lower()}{variant}_reference.nc"
         if source == "obs"
-        else f"{source_name}{init_token}_{mode.lower()}.nc"
+        else f"{source_name}{init_token}_{mode.lower()}{variant}.nc"
     )
     return field_path, source_root / "modes" / mode.lower() / "indices" / index_name
 

@@ -538,6 +538,7 @@ def build_figure_setup(mode: str, *, include_nmme: bool = False) -> dict[str, ob
             "fig_width": 13.0, "row_height": 2.5, "top_inches": 0.45, "bottom_inches": 0.55,
             "acc_header": "ACC", "nrmse_header": "nRMSE", "acc_ylabel": "ACC",
             "nrmse_ylabel": "nRMSE", "xlabel": "Lead season (3-month mean)",
+            "monthly_xlabel": "Lead time (months)", "monthly_label": "ALL init average (monthly)",
             "acc_reference": 0.5, "nrmse_reference": 1.0, "reference_color": "black",
             "reference_line_width": 1.0, "show_grid": True, "nmme_spread_alpha": 0.2,
             "init_labels": {2: "FEB init", 5: "MAY init", 8: "AUG init", 11: "NOV init"},
