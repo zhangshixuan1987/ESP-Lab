@@ -86,9 +86,11 @@ def test_skill_figure_separates_initializations_into_panels():
     )
     assert "skill_panel_specs = [" in source
     assert "for init_month in init_months" in source
-    assert "nskillcols = len(skill_panel_specs)" in source
-    assert "for col, (method, panel_init_month) in enumerate(skill_panel_specs)" in source
-    assert "for init_month in (panel_init_month,)" in source
+    # One row per (method, start month); both skill figures share one layout.
+    assert "for method, init_month in skill_panel_specs" in source
+    assert source.count("fig = plot_mode_skill_figure(") == 2
+    # The NMME figure keeps every model lead season; NMME stops at its own.
+    assert 'scored["NMME"] = nmme_saved["skill"].reindex(L=model_leads)' in source
 
 
 def test_north_pacific_eof_maps_use_nonoverlapping_layout():

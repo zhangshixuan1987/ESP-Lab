@@ -127,5 +127,8 @@ def test_npgo_eof_layout_matches_compact_north_pacific_sst_geometry():
 def test_complete_setup_preserves_public_notebook_sections():
     setup = figure_config.build_figure_setup("PNA", include_nmme=True)
     assert set(setup) == {"common", "eof_patterns", "teleconnections", "skill", "pc_time_series"}
-    assert setup["pc_time_series"]["annotation_band_height"] == 4.2
+    # Time-series and skill figures give each system the same colour.
+    skill, pc = setup["skill"], setup["pc_time_series"]
+    for model, style in pc["model_styles"].items():
+        assert style["color"] == skill["model_colors"][model]
     assert figure_config.metric_specs("PNA")[1][2] == (0.6, 1.3)
