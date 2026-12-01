@@ -332,3 +332,29 @@ def test_common_valid_cells_matches_when_every_cell_is_valid(archive_inputs):
     result = archive.compute_archive_plan(archive.plan_archive_run(shared, cases, variable), shared, variable)
     for month in plain:
         xr.testing.assert_allclose(result[month]['model_index'], plain[month]['model_index'])
+
+
+@pytest.mark.parametrize('name', ['6a_atm_shock_ts', '6b_atm_shock_index', '6a_ice_shock_ts', '6b_ice_shock_index'])
+def test_component_notebooks_define_real_title_labels(name):
+    """MEAN_LABEL must be text, not a leftover placeholder."""
+    source = '\n'.join(''.join(c['source']) for c in json.loads(
+        (Path(__file__).parents[1] / f'jupyter/{name}.ipynb').read_text())['cells'])
+    line = next(l for l in source.splitlines() if l.startswith('MEAN_LABEL ='))
+    assert '{MEAN_LABEL}' not in line and "'global-mean'" in line
+
+
+@pytest.mark.parametrize('name', ['6a_ocn_shock_ts', '6b_ocn_shock_index'])
+def test_ocean_notebooks_score_the_global_ocean(name):
+    source = '\n'.join(''.join(c['source']) for c in json.loads(
+        (Path(__file__).parents[1] / f'jupyter/{name}.ipynb').read_text())['cells'])
+    assert "field = 'SST'" in source and "REALM = 'ocn'" in source and "DOMAIN = 'global_ocean'" in source
+    assert "'include': field in SMYLE_FIELDS" in source and "SMYLE_FIELDS = {'SST'}" in source
+    assert "model_transform='mpas_ohc_to_jm2'" in source and "smyle_variable='TS'" in source
+    assert "'common_valid_cells': True" in source
+    line = next(l for l in source.splitlines() if l.startswith('MEAN_LABEL ='))
+    assert line == "MEAN_LABEL = 'global-ocean-mean'"
+
+
+def test_model_transform_names_resolve():
+    assert set(archive.MODEL_TRANSFORMS) == {'mpas_ohc_to_jm2'}
+    assert all(callable(fn) for fn in archive.MODEL_TRANSFORMS.values())

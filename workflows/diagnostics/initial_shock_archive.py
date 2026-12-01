@@ -46,8 +46,21 @@ def archive_code_identity():
         e3sm_access.get_monthly_data,
         smyle_access.build_init_tags, smyle_access.benchmark_path, smyle_access.load_benchmark,
         obs_access.find_obs_file, obs_access.get_monthly_data,
-        obs_access.get_monthly_data_from_pattern, domain_area,
+        obs_access.get_monthly_data_from_pattern, domain_area, _mpas_ohc_to_jm2,
     ])}
+
+
+def _mpas_ohc_to_jm2(data):
+    from esp_lab.utils.unit_conversion import convert_mpas_ohc_to_jm2
+    return convert_mpas_ohc_to_jm2(data)
+
+
+# Named model-field conversions applied on the archive grid before regridding
+# (named so the variable settings stay plain data for the cache identity).
+MODEL_TRANSFORMS = {
+    # MPAS-O stores cell-integrated heat content (J, kelvin); convert to J m-2.
+    'mpas_ohc_to_jm2': _mpas_ohc_to_jm2,
+}
 
 
 def domain_area(area, domain):
@@ -273,6 +286,9 @@ def compute_archive_plan(plan, settings, variable):
                         **task['loader'], chunks=settings['e3sm']['chunks'], engine=settings['e3sm']['engine']))
                     name = variable['model_variable']
                     scale, offset = variable['model_scale'], variable['model_offset']
+                    if variable.get('model_transform'):
+                        transform = MODEL_TRANSFORMS[variable['model_transform']]
+                        model_ds = model_ds.assign({name: transform(model_ds[name])})
                 else:
                     opened = stack.enter_context(smyle_access.load_benchmark(**task['loader'], chunks=settings['smyle']['chunks']))
                     tags = smyle_access.build_init_tags(task['years'], task['month'])
