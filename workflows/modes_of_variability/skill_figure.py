@@ -89,7 +89,10 @@ def plot_mode_skill_figure(
         return dict(color=colors.get(model, "tab:gray"), linestyle=linestyles.get(model, "-"),
                     linewidth=line_width)
 
-    all_rows = [(row, False) for row in rows] + [(row, True) for row in monthly_rows]
+    # Rows are drawn in the order given; a row with "monthly": True is a monthly
+    # ALL-init row, so each method can be its own block (seasonal rows, then
+    # its monthly row). ``monthly_rows`` are appended after ``rows``.
+    all_rows = [(row, bool(row.get("monthly"))) for row in rows] + [(row, True) for row in monthly_rows]
     nrow, ncol = len(all_rows), len(metric_specs)
     legend_inches = 0.3  # one-row legend below the x-axis label
     top_inches = settings["top_inches"] + 0.25 * title.count("\n")  # room for each extra title line

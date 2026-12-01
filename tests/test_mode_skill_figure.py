@@ -95,3 +95,23 @@ def test_monthly_row_uses_the_same_acc_reference_as_seasonal_rows():
     seasonal_acc, monthly_acc = fig.axes[0], fig.axes[2]
     refs = [[line.get_ydata()[0] for line in ax.lines if len(line.get_xdata()) == 2] for ax in (seasonal_acc, monthly_acc)]
     assert refs == [[0.0], [0.0]]   # NAO: 0 in every ACC panel, even though the monthly axis widens to 0.6
+
+
+def test_monthly_rows_can_close_each_method_block():
+    monthly = xr.Dataset({"corr": ("L", np.linspace(0.5, 0.0, 24)), "rmse": ("L", np.full(24, 1.0))},
+                         coords={"L": np.arange(1, 25)})
+    rows = []
+    for method in ("Station-based", "Projected EOF"):
+        rows += [{"label": f"{method}, {m}", "scores": {k: _scores() for k in MODELS},
+                  "target_months": [7, 10, 1, 4, 7, 10, 1]} for m in ("MAY init", "NOV init")]
+        rows.append({"label": f"{method}, monthly", "scores": {k: monthly for k in MODELS},
+                     "leads": list(range(1, 25)), "monthly": True})
+    fig = plot_mode_skill_figure(rows, models=MODELS, display_names=NAMES,
+                                 metric_specs=figure_config.metric_specs("NAO"),
+                                 settings=figure_config.build_figure_setup("NAO")["skill"], title="t")
+    left = np.asarray(fig.axes).reshape(6, 2)[:, 0]
+    assert [ax.get_title(loc="left") for ax in left] == [
+        "(a) Station-based, MAY init", "(c) Station-based, NOV init", "(e) Station-based, monthly",
+        "(g) Projected EOF, MAY init", "(i) Projected EOF, NOV init", "(k) Projected EOF, monthly"]
+    assert [t.get_text() for t in left[2].get_xticklabels()][0] == "1"    # monthly leads
+    assert [t.get_text() for t in left[3].get_xticklabels()][0] == "1:JJA"  # seasonal again
