@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -294,3 +296,132 @@ def compute_multimodel_skill(
                 },
             )
     return skill, cohorts
+
+
+# ---------------------------------------------------------------------------
+# Input preparation shared by the ELI notebooks (5a, 5b)
+# ---------------------------------------------------------------------------
+_SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
+SST_INDEX_SCRIPT = _SCRIPTS_DIR / "run_process_sst_index.py"
+NATIVE_ELI_SCRIPT = _SCRIPTS_DIR / "run_process_native_eli.py"
+
+# Gridded CESM-SMYLE TS input stays at the production root, so a test output
+# root does not trigger a full rebuild from the raw CESM-SMYLE archive.
+SMYLE_BENCHMARK_DIR = Path("/global/cfs/cdirs/e3sm/S2S2D/s2d_diag/CESM-SMYLE")
+SMYLE_CACHE_TAG = "CESM-SMYLE"
+
+# E3SM case prefixes by cache tag, for the regridded SST-index processor.
+E3SM_CASE_PREFIXES = {
+    "JRA55_FOSIRL": "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_JRA55_FOSIRL",
+    "Reanalysis": "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_BruteForce",
+    "4DEnVarOcn": "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_4DEnVarOcn",
+    "4DEnVarLnd": "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_4DEnVarLnd",
+}
+
+
+def ensure_eli_inputs(
+    *,
+    mode: str,
+    diag_root: Path | str,
+    obs_files: Mapping[str, Sequence[Path]],
+    model_files: Mapping[str, Mapping[str, Sequence[Path]]],
+    ensemble_sizes: Mapping[str, int],
+    init_months: Sequence[int],
+    year_start: int,
+    year_end: int,
+    nlead: int,
+    climatology_years: tuple[int, int],
+    eli_grid: str = "native",
+    e3sm_field: str = "TS",
+    raw_model_root: Path | str | None = None,
+    workers: int = 4,
+    runner: Callable[..., Any] = subprocess.run,
+) -> list[list[str]]:
+    """Build the ELI and regional SST-index files an ELI notebook needs.
+
+    ``obs_files`` maps an index (``"ELI"``, ``"Nino3.4"``) to its HadISST2
+    files; ``model_files`` maps a cache tag (``"CESM-SMYLE"`` or an E3SM tag
+    such as ``"JRA55_FOSIRL"``) to the same kind of mapping. ``mode`` follows
+    the notebooks' ``derivation_mode``: ``"auto"`` builds only sources with a
+    missing file, ``"rebuild"`` regenerates every source, ``"require"`` never
+    builds. HadISST2 and CESM-SMYLE indices (and regridded E3SM indices) come
+    from ``run_process_sst_index.py``; native E3SM ELI from
+    ``run_process_native_eli.py``. Raises ``FileNotFoundError`` listing every
+    file still missing afterwards, and returns the commands that were run.
+    """
+    if mode not in {"auto", "rebuild", "require"}:
+        raise ValueError("mode must be 'auto', 'rebuild', or 'require'")
+    if eli_grid not in {"native", "regridded"}:
+        raise ValueError("eli_grid must be 'native' or 'regridded'")
+    diag_root = Path(diag_root)
+
+    def stale(files: Sequence[Path]) -> bool:
+        return mode == "rebuild" or any(not Path(path).is_file() for path in files)
+
+    span = [
+        "--init-months", *map(str, init_months),
+        "--year-start", str(year_start), "--year-end", str(year_end),
+        "--nlead", str(nlead), "--workers", str(workers),
+        *(["--force"] if mode == "rebuild" else []),
+    ]
+    sst_index = [
+        sys.executable, str(SST_INDEX_SCRIPT), *span,
+        "--climy0", str(climatology_years[0]), "--climy1", str(climatology_years[1]),
+    ]
+    commands: list[list[str]] = []
+    if mode != "require":
+        obs_regions = [index for index, files in obs_files.items() if stale(files)]
+        if obs_regions:
+            obs_dir = Path(next(iter(next(iter(obs_files.values()))))).parent
+            commands.append([
+                *sst_index, "--sources", "obs", "--regions", *obs_regions,
+                "--obs-outdir", str(obs_dir),
+            ])
+        native_by_nens: dict[int, list[str]] = {}
+        for tag, files_by_index in model_files.items():
+            regions = [index for index, files in files_by_index.items() if stale(files)]
+            nens = int(ensemble_sizes[tag])
+            if tag == SMYLE_CACHE_TAG:
+                if regions:
+                    commands.append([
+                        *sst_index, "--sources", "smyle", "--regions", *regions,
+                        "--smyle-outdir", str(diag_root / tag),
+                        "--smyle-benchmark-dir", str(SMYLE_BENCHMARK_DIR),
+                        "--smyle-nens", str(nens),
+                    ])
+                continue
+            if "ELI" in regions and eli_grid == "native":
+                native_by_nens.setdefault(nens, []).append(tag)
+                regions.remove("ELI")
+            if regions:
+                if tag not in E3SM_CASE_PREFIXES:
+                    raise KeyError(f"No E3SM case prefix known for cache tag {tag!r}")
+                commands.append([
+                    *sst_index, "--sources", "e3sm", "--regions", *regions,
+                    "--outdir", str(diag_root),
+                    "--e3sm-case-prefix", E3SM_CASE_PREFIXES[tag],
+                    "--e3sm-cache-tag", tag, "--e3sm-field", e3sm_field,
+                    "--e3sm-nens", str(nens), "--eli-grid", "regridded",
+                    *(["--e3sm-data-dir", str(raw_model_root)] if raw_model_root else []),
+                ])
+        for nens, tags in native_by_nens.items():
+            commands.append([
+                sys.executable, str(NATIVE_ELI_SCRIPT), *span,
+                "--cases", *tags, "--outdir", str(diag_root), "--e3sm-nens", str(nens),
+            ])
+        for command in commands:
+            print("Preparing ELI inputs:", " ".join(command[2:]))
+            runner(command, check=True)
+
+    required = [
+        *(path for files in obs_files.values() for path in files),
+        *(path for files_by_index in model_files.values()
+          for files in files_by_index.values() for path in files),
+    ]
+    missing = [Path(path) for path in required if not Path(path).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"Missing ELI inputs after derivation_mode={mode!r}:\n"
+            + "\n".join(f"  {path}" for path in missing)
+        )
+    return commands

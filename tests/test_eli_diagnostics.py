@@ -5,6 +5,7 @@ import cftime
 import numpy as np
 import pandas as pd
 import xarray as xr
+import pytest
 from dask.base import is_dask_collection
 
 from esp_lab import eli_diagnostics
@@ -30,10 +31,9 @@ def test_eli_notebook_resolves_index_in_model_filename_templates():
     assert "E3SMLE{" not in source and "BSMYLE{" not in source
     assert 'derivation_mode = "auto"' in source
     assert '"cache_mode": derivation_mode' in source
-    assert "run_process_native_eli.py" in source
-    assert "REPO_ROOT = Path(eli_tools.__file__).resolve().parents[1]" in source
-    assert "str(NATIVE_ELI_SCRIPT)" in source
-    assert "subprocess.run(command, check=True)" in source
+    # Missing inputs are built by the helper shared with 5b.
+    assert "eli_tools.ensure_eli_inputs(" in source
+    assert 'obs_files={"ELI": [OBS_ELI_SEASONAL_FILE]}' in source
 
 
 def test_eli_notebook_uses_explicit_compact_figure_layouts():
@@ -87,9 +87,9 @@ def test_eli_diagnostics_cache_controls_are_explicit():
 
     assert 'derivation_mode = "auto"' in source
     assert 'ELI_CACHE_MODE = derivation_mode' in source
-    assert '"--year-end", str(END_YEAR)' in source
-    assert 'subprocess.run(command, check=True)' in source
-    assert '"E3SM-4DEnVarOcn": "4DEnVarOcn"' in source
+    assert "eli_tools.ensure_eli_inputs(" in source
+    assert 'obs_files={"Nino3.4": [NINO34_OBS_FILE]}' in source
+    assert '"Nino3.4": required_nino34_model_files[model]' in source
     # NMME comes only from the cross-source method; the old all-available
     # NMME benchmark section was removed.
     assert "NMME_ELI_TIMESERIES_FILES" not in source
@@ -273,3 +273,100 @@ def test_model_hindcasts_can_remain_dask_backed(tmp_path):
     assert not is_dask_collection(times["model"][5].data)
     np.testing.assert_array_equal(data["model"][5].compute(), values)
     tracker.close()
+
+
+def _eli_input_kwargs(tmp_path, **overrides):
+    obs = tmp_path / "observations" / "sst_index" / "timeseries"
+    kwargs = dict(
+        mode="auto",
+        diag_root=tmp_path,
+        obs_files={"ELI": [obs / "HadISST2_sst_ELI_seas.nc"]},
+        model_files={
+            "CESM-SMYLE": {"ELI": [tmp_path / "CESM-SMYLE" / "smyle_eli.nc"]},
+            "JRA55_FOSIRL": {"ELI": [tmp_path / "JRA55_FOSIRL" / "fosirl_eli.nc"]},
+        },
+        ensemble_sizes={"CESM-SMYLE": 20, "JRA55_FOSIRL": 10},
+        init_months=[5, 11],
+        year_start=1980,
+        year_end=2018,
+        nlead=24,
+        climatology_years=(1981, 2010),
+    )
+    kwargs.update(overrides)
+    return kwargs
+
+
+def _all_paths(kwargs):
+    yield from (p for files in kwargs["obs_files"].values() for p in files)
+    for by_index in kwargs["model_files"].values():
+        yield from (p for files in by_index.values() for p in files)
+
+
+def test_ensure_eli_inputs_builds_only_missing_sources(tmp_path):
+    kwargs = _eli_input_kwargs(tmp_path)
+    smyle_file = kwargs["model_files"]["CESM-SMYLE"]["ELI"][0]
+    smyle_file.parent.mkdir(parents=True)
+    smyle_file.touch()
+    calls = []
+
+    def runner(command, check):
+        calls.append(command)
+        for path in _all_paths(kwargs):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+    commands = eli_diagnostics.ensure_eli_inputs(runner=runner, **kwargs)
+
+    assert calls == commands and len(commands) == 2
+    obs_cmd, native_cmd = commands
+    assert obs_cmd[1] == str(eli_diagnostics.SST_INDEX_SCRIPT)
+    assert obs_cmd[obs_cmd.index("--sources") + 1] == "obs"
+    assert obs_cmd[obs_cmd.index("--obs-outdir") + 1] == str(
+        kwargs["obs_files"]["ELI"][0].parent
+    )
+    assert native_cmd[1] == str(eli_diagnostics.NATIVE_ELI_SCRIPT)
+    assert native_cmd[native_cmd.index("--cases") + 1] == "JRA55_FOSIRL"
+    assert "--force" not in obs_cmd + native_cmd
+
+
+def test_ensure_eli_inputs_smyle_and_nino34_commands(tmp_path):
+    kwargs = _eli_input_kwargs(
+        tmp_path,
+        mode="rebuild",
+        obs_files={"Nino3.4": [tmp_path / "obs" / "HadISST2_sst_Nino3.4SST_mon.nc"]},
+        model_files={
+            "CESM-SMYLE": {"ELI": [tmp_path / "s_eli.nc"], "Nino3.4": [tmp_path / "s_n34.nc"]},
+            "JRA55_FOSIRL": {"ELI": [tmp_path / "f_eli.nc"], "Nino3.4": [tmp_path / "f_n34.nc"]},
+        },
+    )
+    for path in _all_paths(kwargs):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    commands = eli_diagnostics.ensure_eli_inputs(runner=lambda *a, **k: None, **kwargs)
+
+    by_source = {
+        cmd[cmd.index("--sources") + 1] if "--sources" in cmd else "native": cmd
+        for cmd in commands
+    }
+    assert set(by_source) == {"obs", "smyle", "e3sm", "native"}
+    assert all("--force" in cmd for cmd in commands)
+    smyle = by_source["smyle"]
+    assert smyle[smyle.index("--regions") + 1: smyle.index("--regions") + 3] == ["ELI", "Nino3.4"]
+    assert smyle[smyle.index("--smyle-benchmark-dir") + 1] == str(eli_diagnostics.SMYLE_BENCHMARK_DIR)
+    assert smyle[smyle.index("--smyle-outdir") + 1] == str(tmp_path / "CESM-SMYLE")
+    e3sm = by_source["e3sm"]
+    # Native ELI goes to the native processor; the regridded run only does Niño3.4.
+    assert e3sm[e3sm.index("--regions") + 1: e3sm.index("--outdir")] == ["Nino3.4"]
+    assert e3sm[e3sm.index("--e3sm-field") + 1] == "TS"
+    assert e3sm[e3sm.index("--e3sm-case-prefix") + 1] == eli_diagnostics.E3SM_CASE_PREFIXES["JRA55_FOSIRL"]
+
+
+def test_ensure_eli_inputs_require_mode_never_builds(tmp_path):
+    kwargs = _eli_input_kwargs(tmp_path, mode="require")
+
+    def runner(*args, **kwargs):
+        raise AssertionError("require mode must not run a processor")
+
+    with pytest.raises(FileNotFoundError, match="HadISST2_sst_ELI_seas.nc"):
+        eli_diagnostics.ensure_eli_inputs(runner=runner, **kwargs)
