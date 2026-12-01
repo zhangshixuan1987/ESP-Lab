@@ -11,8 +11,17 @@ from workflows.modes_of_variability import figure_config
 
 
 NOTEBOOK = (
-    Path(__file__).resolve().parents[1] / "jupyter" / "4a_mov_analysis.ipynb"
+    Path(__file__).resolve().parents[1] / "jupyter" / "4a_atm_mov_analysis.ipynb"
 )
+FIGURE_MODULE = (
+    Path(__file__).resolve().parents[1] / "workflows" / "modes_of_variability" / "mov_figures.py"
+)
+
+
+def _notebook_and_figure_source():
+    """4a's code: its cells plus the figure module they call."""
+    cells = "\n".join("".join(cell.get("source", [])) for cell in json.loads(NOTEBOOK.read_text())["cells"])
+    return cells + "\n" + FIGURE_MODULE.read_text()
 
 
 def _settings(tmp_path, **overrides):
@@ -69,10 +78,7 @@ def test_notebook_defaults_to_cache_only_analysis_policy():
 
 
 def test_global_teleconnection_figure_separates_initializations():
-    source = "\n".join(
-        "".join(cell.get("source", []))
-        for cell in json.loads(NOTEBOOK.read_text())["cells"]
-    )
+    source = _notebook_and_figure_source()
     assert "build_pattern_cases(*, include_all_initializations=False)" in source
     assert "build_pattern_cases(include_all_initializations=True)" in source
     assert "cases_by_initialization = {" in source
@@ -97,10 +103,7 @@ def test_skill_figure_separates_initializations_into_panels():
 
 
 def test_north_pacific_eof_maps_use_nonoverlapping_layout():
-    source = "\n".join(
-        "".join(cell.get("source", []))
-        for cell in json.loads(NOTEBOOK.read_text())["cells"]
-    )
+    source = _notebook_and_figure_source()
 
     for mode in ("PNA", "NPO"):
         settings = figure_config.get_eof_pattern_settings(mode)
@@ -112,10 +115,7 @@ def test_north_pacific_eof_maps_use_nonoverlapping_layout():
 
 
 def test_regional_eof_contours_transform_before_cartopy_rendering():
-    source = "\n".join(
-        "".join(cell.get("source", []))
-        for cell in json.loads(NOTEBOOK.read_text())["cells"]
-    )
+    source = _notebook_and_figure_source()
 
     assert 'transform_first = eof_plot.get(' in source
     assert '"transform_first", map_projection_name == "north_pacific"' in source
@@ -307,3 +307,22 @@ def test_mov_validation_allows_smyle_year_superset(tmp_path, monkeypatch):
     assert found == {}
     assert len(calls) == 2
     assert all(call["allow_year_superset"] is True for call in calls)
+
+
+
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("group,modes,other", [
+    ("atm", ("NAM", "NAO", "SAM", "PNA", "NPO", "EA", "SCA", "PSA1", "PSA2"), "ocn"),
+    ("ocn", ("PDO", "NPGO", "AMO"), "atm"),
+])
+def test_mode_group_notebooks_accept_only_their_modes(group, modes, other):
+    root = Path(__file__).resolve().parents[1] / "jupyter"
+    source_4a = "\n".join("".join(c["source"]) for c in json.loads((root / f"4a_{group}_mov_analysis.ipynb").read_text())["cells"])
+    source_4b = "\n".join("".join(c["source"]) for c in json.loads((root / f"4b_{group}_mov_telecon.ipynb").read_text())["cells"])
+    assert f"mode_group = {modes!r}" in source_4a
+    assert f"use 4a_{other}_mov_analysis.ipynb" in source_4a
+    assert f"MOV_MODES = {modes!r}" in source_4b
+    assert ("station" in source_4a.split("mode_observation_years")[0]) == (group == "atm")  # NAO station index
+    assert not (root / "4a_mov_analysis.ipynb").exists() and not (root / "4b_mov_telecon.ipynb").exists()
