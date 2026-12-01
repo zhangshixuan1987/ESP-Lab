@@ -426,9 +426,13 @@ def _infer_shortname_and_type(
     elif group == "INITIAL_SHOCK":
         # "fig_shock_ts_<field>_..." is a time-series figure; its "ts" is not the TS field.
         field_stem = re.sub(r"^fig_shock_ts_", "fig_shock_", stem_lower)
-        for v in ["PRECT", "TREFHT", "PSL", "TS"]:
+        for v in ["PRECT", "TREFHT", "PSL", "TS", "SST", "SSS", "OHC700", "SIC"]:
             if f"_{v.lower()}_" in f"_{field_stem}_" or f"_{v.lower()}." in f"_{field_stem}." or f"-{v.lower()}_" in f"-{field_stem}_":
                 shortname = v
+                break
+        for domain, label in (("_antarctic_", "Antarctic"), ("_arctic_", "Arctic")):
+            if domain in f"_{field_stem}_":
+                shortname = f"{shortname} · {label}"
                 break
         if stem_lower.startswith(("fig_shock_error_", "fig_6b_")) or "initial_shock_rmse_mae" in file_lower or "normalized_rmse" in stem_lower:
             if "lead-year-1" in stem_lower:
@@ -2719,12 +2723,14 @@ def _build_html_template(manifest: dict) -> str:
                 else btnType = "ELI Skill";
             } else if (group === "INITIAL_SHOCK") {
                 const fieldStem = stemLower.replace(/^fig_shock_ts_/, "fig_shock_");
-                for (const v of ["PRECT", "TREFHT", "PSL", "TS"]) {
+                for (const v of ["PRECT", "TREFHT", "PSL", "TS", "SST", "SSS", "OHC700", "SIC"]) {
                     if (fieldStem.includes(`_${v.toLowerCase()}_`) || fieldStem.includes(`_${v.toLowerCase()}.`) || fieldStem.includes(`-${v.toLowerCase()}_`)) {
                         shortname = v;
                         break;
                     }
                 }
+                if (`_${fieldStem}_`.includes("_antarctic_")) shortname = `${shortname} · Antarctic`;
+                else if (`_${fieldStem}_`.includes("_arctic_")) shortname = `${shortname} · Arctic`;
                 if (stemLower.startsWith("fig_shock_error_") || stemLower.startsWith("fig_6b_") || fileLower.includes("initial_shock_rmse_mae") || stemLower.includes("normalized_rmse")) {
                     if (stemLower.includes("lead-year-1")) btnType = "Lead Y1 Heatmap";
                     else if (stemLower.includes("lead-year-2")) btnType = "Lead Y2 Heatmap";

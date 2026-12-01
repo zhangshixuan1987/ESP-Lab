@@ -156,9 +156,20 @@ def test_sources_changing_after_plan_are_rejected(archive_inputs):
         archive.compute_archive_plan(plan,settings,variable)
 
 
+def _naming(field, domain='global'):
+    """The names the component notebooks' settings cell defines for plots."""
+    label = archive.DOMAINS[domain]['label']
+    glob_ = domain == 'global'
+    return dict(DOMAIN=domain, DOMAIN_LABEL=label,
+                FIGURE_TAG=field.lower() if glob_ else f'{field.lower()}_{domain}',
+                TABLE_TAG=field if glob_ else f'{field}_{domain}',
+                FIELD_TITLE=field if glob_ else f'{field} — {label}',
+                MEAN_LABEL='global-mean' if glob_ else f'{label} ocean-mean')
+
+
 def test_notebook_cells_smoke_execution(archive_inputs,tmp_path):
     settings,cases,variable=archive_inputs
-    notebook=Path(__file__).parents[1]/'jupyter/6a_shock_ts.ipynb'
+    notebook=Path(__file__).parents[1]/'jupyter/6a_atm_shock_ts.ipynb'
     nb=json.loads(notebook.read_text())
     settings['paths']['figure_outdir']=str(tmp_path/'figures')
     settings['dask']={'enabled':False}
@@ -167,6 +178,7 @@ def test_notebook_cells_smoke_execution(archive_inputs,tmp_path):
         'E3SM_CASES': cases,
         'variable': variable,
         'field': 'TREFHT',
+        **_naming('TREFHT'),
     }
     for i,cell in enumerate(nb['cells']):
         if cell['cell_type']=='code' and i != 3:  # replace only archive configuration
@@ -241,10 +253,10 @@ def test_rmse_mae_archive_cache_and_notebook_smoke(archive_inputs, tmp_path):
     assert not second[0]['rebuild'] and not second[0]['error_rebuild']
     xr.testing.assert_allclose(error_archive.compute_archive_plan(second, settings, variable)[5], result)
 
-    notebook = Path(__file__).parents[1] / 'jupyter/6b_shock_index.ipynb'
+    notebook = Path(__file__).parents[1] / 'jupyter/6b_atm_shock_index.ipynb'
     nb = json.loads(notebook.read_text())
     ns = {'WORKFLOW_SETTINGS': settings, 'E3SM_CASES': cases, 'variable': variable,
-          'field': 'TREFHT',
+          'field': 'TREFHT', **_naming('TREFHT'),
           'ERROR_HEATMAP_LEVELS': np.arange(0., 2.0 + .2, .2),
           'PLOT_SEASONAL_ERROR_HEATMAPS': True}
     for i, cell in enumerate(nb['cells']):
@@ -279,3 +291,44 @@ def test_rmse_threshold_change_reuses_6a_cache_and_rebuilds_only_6b(archive_inpu
     assert changed[0]['error_rebuild']
     # Fixed name: the stale 6b cache is rebuilt in place, not written to a new file.
     assert changed[0]['error_path'] == initial[0]['error_path']
+
+
+def test_domain_area_keeps_only_cells_inside_the_domain():
+    lat = np.array([-70., -10., 10., 70.])
+    lon = np.array([0., 90., 180., 270.])
+    area = xr.DataArray(np.ones((lat.size, lon.size)), dims=('lat', 'lon'), coords={'lat': lat, 'lon': lon})
+    np.testing.assert_array_equal(archive.domain_area(area, archive.DOMAINS['global']), area)
+    cap = dict(archive.DOMAINS['arctic'], mask=None)   # cap only, without the land mask
+    kept = archive.domain_area(area, cap)
+    assert float(kept.sel(lat=70.).sum()) == 4 and float(kept.sel(lat=[-70., -10., 10.]).sum()) == 0
+
+
+def test_component_and_domain_name_the_cache(archive_inputs):
+    settings, cases, variable = archive_inputs
+    plain = archive.plan_archive_run(settings, cases, variable)[0]['path']
+    settings = dict(settings, domain='arctic', e3sm=dict(settings['e3sm'], realm='ice'))
+    ice = archive.plan_archive_run(settings, cases, variable)[0]['path']
+    assert '/atm/' in plain and Path(plain).stem.count('_arctic') == 0
+    assert '/ice/' in ice and Path(ice).stem.endswith('_arctic')
+
+
+@pytest.mark.parametrize('name', ['6a_ice_shock_ts', '6b_ice_shock_index'])
+def test_sea_ice_notebooks_score_polar_cap_ice_area(name):
+    source = '\n'.join(''.join(c['source']) for c in json.loads(
+        (Path(__file__).parents[1] / f'jupyter/{name}.ipynb').read_text())['cells'])
+    assert "field = 'SIC'" in source and "REALM = 'ice'" in source
+    assert "DOMAIN = 'arctic'" in source and "'include': False" in source
+    assert "model_variable='timeMonthly_avg_iceAreaCell'" in source
+    assert "'domain': DOMAIN" in source and "'realm': REALM" in source
+
+
+def test_common_valid_cells_matches_when_every_cell_is_valid(archive_inputs):
+    """The shared-cell option is consumed by the archive and changes nothing on full coverage."""
+    settings, cases, variable = archive_inputs
+    plain = archive.compute_archive_plan(archive.plan_archive_run(settings, cases, variable), settings, variable)
+    shared = copy.deepcopy(settings)
+    shared['metric']['common_valid_cells'] = True
+    shared['cache']['mode'] = 'rebuild'
+    result = archive.compute_archive_plan(archive.plan_archive_run(shared, cases, variable), shared, variable)
+    for month in plain:
+        xr.testing.assert_allclose(result[month]['model_index'], plain[month]['model_index'])

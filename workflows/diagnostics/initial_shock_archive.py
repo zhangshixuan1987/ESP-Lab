@@ -17,7 +17,20 @@ from esp_lab.paths import diagnostic_dir
 from esp_lab.utils.code_identity import code_digest
 from esp_lab.utils.netcdf_utils import atomic_to_netcdf, load_netcdf
 
-ARCHIVE_VERSION = 'initial_shock_archive_v4'
+ARCHIVE_VERSION = 'initial_shock_archive_v5'
+
+# Averaging domains: the index is the area-weighted mean over ``bounds``
+# (west, east, south, north), optionally over land or ocean cells only. Cells
+# outside the domain get zero weight, so the coverage rule applies inside it.
+DOMAINS = {
+    'global': dict(bounds=(0., 360., -90., 90.), mask=None, label='Global'),
+    'global_land': dict(bounds=(0., 360., -90., 90.), mask='land', label='Global land'),
+    'global_ocean': dict(bounds=(0., 360., -90., 90.), mask='ocean', label='Global ocean'),
+    # Polar caps as in 1a_ice/2a_ice, ocean cells only: the mean sea-ice
+    # concentration there is proportional to sea-ice area.
+    'arctic': dict(bounds=(0., 360., 50., 90.), mask='ocean', label='Arctic (50–90°N)'),
+    'antarctic': dict(bounds=(0., 360., -90., -50.), mask='ocean', label='Antarctic (50–90°S)'),
+}
 
 
 def archive_code_identity():
@@ -33,7 +46,32 @@ def archive_code_identity():
         e3sm_access.get_monthly_data,
         smyle_access.build_init_tags, smyle_access.benchmark_path, smyle_access.load_benchmark,
         obs_access.find_obs_file, obs_access.get_monthly_data,
+        obs_access.get_monthly_data_from_pattern, domain_area,
     ])}
+
+
+def domain_area(area, domain):
+    """Cell areas inside ``domain`` (a DOMAINS entry) and zero elsewhere."""
+    from workflows.leadtime_skill.regional_acc import _region_mask, natural_earth_land_mask
+    keep = _region_mask(area, domain['bounds'])
+    if domain.get('mask') in {'land', 'ocean'}:
+        land = natural_earth_land_mask(area).astype(bool)
+        keep = keep & (land if domain['mask'] == 'land' else ~land)
+    return area.where(keep, 0.0)
+
+
+def _observation_files(settings, variable):
+    """Reference files: an explicit pattern (e.g. HadISST2 sic, EN4, C3S) or a product under the obs root."""
+    if variable.get('obs_path_pattern'):
+        import glob
+        files = sorted(glob.glob(str(variable['obs_path_pattern'])))
+        if not files:
+            raise FileNotFoundError(f"No reference files match {variable['obs_path_pattern']}")
+        return files
+    return [obs_access.find_obs_file(
+        obs_dir=settings['obs']['data_dir'], product=variable['obs_product'],
+        field=variable['obs_variable'], filename=variable.get('obs_filename'),
+    )]
 
 
 def _inventory(paths):
@@ -134,10 +172,12 @@ def plan_archive_run(settings, cases, variable):
         raise ValueError('Metric window must contain at least two complete blocks')
     if window_months < 24:
         raise ValueError('Metric window must include 24 months for same-season lead-year changes')
-    obs_path = obs_access.find_obs_file(
-        obs_dir=settings['obs']['data_dir'], product=variable['obs_product'],
-        field=variable['obs_variable'], filename=variable.get('obs_filename'),
-    )
+    obs_paths = _observation_files(settings, variable)
+    realm = settings['e3sm'].get('realm', 'atm')
+    domain_name = settings.get('domain', 'global')
+    if domain_name not in DOMAINS:
+        raise ValueError(f'Unknown domain {domain_name!r}; choose from {sorted(DOMAINS)}')
+    domain_token = '' if domain_name == 'global' else f'_{domain_name}'
     tasks = []
     members = [f'EN{i:02d}' for i in range(settings['e3sm']['nens'])]
     for month in months:
@@ -150,7 +190,7 @@ def plan_archive_run(settings, cases, variable):
             case_tags = e3sm_access.build_init_tags(case_years, month)
             loader = dict(data_dir=settings['e3sm']['data_dir'], case_prefix=info['case_prefix'],
                           members=members, init_tags=case_tags, field=variable['model_variable'],
-                          realm='atm', grid=settings['e3sm']['grid'], freq='monthly',
+                          realm=realm, grid=settings['e3sm']['grid'], freq='monthly',
                           ts_split=settings['e3sm']['ts_split'], require_all_members=True,
                           verify_field_name=True, verify_coverage=True, nlead=nlead)
             files, valid = e3sm_access.nested_file_list_by_init(**loader)
@@ -174,17 +214,18 @@ def plan_archive_run(settings, cases, variable):
         raise ValueError(f'No configured case covers init_months {months} in {years[0]}-{years[-1]}')
     code_identity = archive_code_identity()
     for task in tasks:
-        task['obs_path'] = obs_path
-        task['inventory'] = _inventory(task['model_paths'] + [obs_path])
+        task['obs_paths'] = obs_paths
+        task['inventory'] = _inventory(task['model_paths'] + obs_paths)
         payload = dict(task=task.copy(), settings=settings, variable=variable,
                        algorithm=VERSION, archive_algorithm=ARCHIVE_VERSION, code=code_identity)
         task['provenance_json'] = json.dumps(payload, sort_keys=True)
         identity = dict(payload)
         identity['settings'] = {k: v for k, v in settings.items() if k not in {'cache', 'dask', 'paths'}}
         task['digest'] = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-        task['path'] = str(diagnostic_dir(task['source'], 'initial_shock', 'metrics', 'atm',
+        task['path'] = str(diagnostic_dir(task['source'], 'initial_shock', 'metrics', realm,
                                         variable['field'], root=settings['paths']['s2d_diag_root']) /
-                           f"{task['source']}_init{task['month']:02d}_{task['years'][0]}_{task['years'][-1]}.nc")
+                           f"{task['source']}_init{task['month']:02d}_{task['years'][0]}_{task['years'][-1]}"
+                           f"{domain_token}.nc")
         task['cached'] = _cache_valid(Path(task['path']), task['digest'])
         task['rebuild'] = force_compute or mode == 'rebuild' or not task['cached']
     if mode == 'require' and any(t['rebuild'] for t in tasks):
@@ -215,7 +256,7 @@ def compute_archive_plan(plan, settings, variable):
         frozen = json.loads(task['provenance_json'])
         if frozen['settings'] != json.loads(json.dumps(settings)) or frozen['variable'] != variable:
             raise ValueError('Configuration changed after planning; rerun the inventory cell')
-        if _inventory(task['model_paths'] + [task['obs_path']]) != task['inventory']:
+        if _inventory(task['model_paths'] + task['obs_paths']) != task['inventory']:
             raise RuntimeError('Source files changed after planning; rerun the inventory cell')
         path = Path(task['path'])
         force_compute = settings['cache'].get('force_compute', False)
@@ -238,11 +279,16 @@ def compute_archive_plan(plan, settings, variable):
                     model_ds = opened.sel(Y=tags)
                     name = variable['smyle_variable']
                     scale, offset = variable['smyle_scale'], variable['smyle_offset']
-                obs_ds = stack.enter_context(obs_access.get_monthly_data(
-                    obs_dir=settings['obs']['data_dir'], product=variable['obs_product'],
-                    field=variable['field'], field_map={variable['field']: variable['obs_variable']},
-                    filename=Path(task['obs_path']).name, chunks=settings['obs']['chunks'],
-                    start_year=str(task['years'][0]), end_year=str(task['years'][-1] + (settings['run']['nlead'] + 11)//12 + 1)))
+                obs_window = dict(chunks=settings['obs']['chunks'], start_year=str(task['years'][0]),
+                                  end_year=str(task['years'][-1] + (settings['run']['nlead'] + 11)//12 + 1))
+                if variable.get('obs_path_pattern'):
+                    obs_ds = stack.enter_context(obs_access.get_monthly_data_from_pattern(
+                        str(variable['obs_path_pattern']), variable['obs_variable'], **obs_window))
+                else:
+                    obs_ds = stack.enter_context(obs_access.get_monthly_data(
+                        obs_dir=settings['obs']['data_dir'], product=variable['obs_product'],
+                        field=variable['field'], field_map={variable['field']: variable['obs_variable']},
+                        filename=Path(task['obs_paths'][0]).name, **obs_window))
                 expected_members = settings['e3sm']['nens'] if task['kind'] == 'e3sm' else settings['smyle']['nens']
                 if model_ds.sizes.get('M') != expected_members or model_ds.sizes.get('L') != settings['run']['nlead']:
                     raise ValueError('Loaded member/lead count differs from requested configuration')
@@ -261,14 +307,24 @@ def compute_archive_plan(plan, settings, variable):
                 obs = _remap(obs_ds, obs_name, target, settings['regrid']) * variable['obs_scale'] + variable['obs_offset']
                 model.attrs['units'] = obs.attrs['units'] = variable['units']
                 aligned = align_observation_months(obs, valid_time)
+                metric = dict(settings['metric'])
+                area = domain_area(target.area, DOMAINS[settings.get('domain', 'global')])
+                if metric.pop('common_valid_cells', False):
+                    # Average model and observations over the same cells: those
+                    # with data in both (e.g. sea ice, where the model and the
+                    # reference land masks differ along coasts and islands).
+                    model_valid = model.notnull().any([d for d in model.dims if d not in ('lat', 'lon')])
+                    area = area.where((model_valid & obs.notnull().any('time')).compute(), 0.0)
                 result = compute_initial_shock_index(
                                                      model, aligned,
                                                      reference_observation=obs,
-                                                     area=target.area,
-                                                     **settings['metric']).compute()
-                if _inventory(task['model_paths'] + [task['obs_path']]) != task['inventory']:
+                                                     area=area,
+                                                     **metric).compute()
+                if _inventory(task['model_paths'] + task['obs_paths']) != task['inventory']:
                     raise RuntimeError('Source files changed during computation; result not cached')
                 result.attrs.update(case=task['case'], field=variable['field'], init_month=task['month'],
+                                    realm=settings['e3sm'].get('realm', 'atm'),
+                                    domain=settings.get('domain', 'global'),
                                     identity_sha256=task['digest'], provenance_json=task['provenance_json'])
                 atomic_to_netcdf(result, path)
                 print(f'Wrote {path}')
