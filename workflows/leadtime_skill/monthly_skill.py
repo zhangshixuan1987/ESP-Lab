@@ -85,7 +85,7 @@ def produce_monthly_skill_cache(
 def _skill_attrs(
     *, field: str, source_tag: str, init_month: int,
     initialization_years: tuple[int, int], climatology_years: tuple[int, int],
-    reference_product: str, reference_variable: str,
+    reference_product: str, reference_variable: str, target_grid: str = "5x5deg",
 ) -> dict[str, object]:
     return {
         "field": field,
@@ -99,21 +99,29 @@ def _skill_attrs(
         "reference_variable": reference_variable,
         "lead_units": "months",
         "regridding_method": "conservative",
-        "target_grid": "5x5deg",
+        "target_grid": target_grid,
+        "detrend": 1,
     }
 
 
 def _monthly_path(
     root: str | Path, source_tag: str, cache_realm: str, field: str,
-    init_month: int, year_end: int,
+    init_month: int, year_end: int, grid_token: str = "",
 ) -> Path:
     directory = leadtime_acc_dir(
         source_tag, "skill_monthly", cache_realm, field, root=Path(root)
     )
     return directory / (
         f"{source_init_prefix(source_tag, init_month)}_{field}_monthly_skill_"
-        f"y1980-{year_end}_clim1981-2010_l1-24.nc"
+        f"y1980-{year_end}_clim1981-2010_l1-24{grid_token}_detrend.nc"
     )
+
+
+def _grid_names(grid_degrees: float) -> tuple[str, str]:
+    """Cache attribute and file-name token for the target grid (5 deg has no token)."""
+    degrees = float(grid_degrees)
+    label = f"{degrees:g}x{degrees:g}deg"
+    return label, "" if degrees == 5.0 else f"_{label}"
 
 
 def _cache_is_current(path: Path, attrs: Mapping[str, object]) -> bool:
@@ -133,6 +141,92 @@ def _on_grid(data: xr.DataArray, target: xr.Dataset, *, field: str) -> xr.DataAr
     return mapper(data).rename(field)
 
 
+def _open_reference(cfg: Mapping[str, object], field: str, observation_root: str | Path) -> xr.Dataset:
+    """Monthly reference dataset for ``field`` (explicit pattern or obs-root product)."""
+    window = dict(
+        start_year=str(cfg["obs_year_start"]), end_year=str(cfg["obs_year_end"]),
+        chunks={"time": 24, "lat": 90, "lon": 180},
+    )
+    if cfg.get("obs_path_pattern"):
+        obs = data_access_obs.get_monthly_data_from_pattern(
+            str(cfg["obs_path_pattern"]), str(cfg["obs_variable"]), **window
+        )
+    else:
+        obs = data_access_obs.get_monthly_data(
+            obs_dir=str(observation_root), product=str(cfg["obs_product"]), field=field,
+            field_map={field: str(cfg["obs_variable"])}, **window,
+        )
+    if str(cfg["obs_variable"]) not in obs:
+        obs.close()
+        raise KeyError(f"Observation dataset does not contain {cfg['obs_variable']!r}")
+    return obs
+
+
+def build_smyle_monthly_skill_caches(
+    *, field: str, variable_config: Mapping[str, object], benchmark_dir: str | Path,
+    diagnostic_root: str | Path, observation_root: str | Path, year_end: int,
+    force_compute: bool = False, initialization_year_start: int = 1980,
+    initialization_months: Sequence[int] = (5, 11),
+    climatology_years: tuple[int, int] = (1981, 2010),
+    nens: int = 20, nlead: int = 24, cache_realm: str = "atm", grid_degrees: float = 5.0,
+) -> list[Path]:
+    """Monthly CESM-SMYLE skill caches from the gridded monthly benchmarks.
+
+    Same reference, grid, drift removal, detrending and cache contract as the
+    E3SM monthly caches. ``variable_config`` adds ``smyle_field`` (benchmark
+    field, e.g. ``TS`` for SST) and ``smyle_convert`` to the observation keys.
+    """
+    from esp_lab import data_access_cesm_smyle as smyle_access
+
+    cfg = dict(variable_config)
+    smyle_field = str(cfg.get("smyle_field", field))
+    smyle_convert = cfg.get("smyle_convert") or (lambda data: data)
+    years = np.arange(int(initialization_year_start), int(year_end) + 1)
+    target = regrid.make_latlon_grid(float(grid_degrees), float(grid_degrees))
+    grid_name, grid_token = _grid_names(grid_degrees)
+    obs = _open_reference(cfg, field, observation_root)
+    try:
+        obs_name = str(cfg["obs_variable"])
+        obs_ready = cfg["obs_convert"](_on_grid(obs[obs_name], target, field=obs_name))
+        outputs: list[Path] = []
+        for init_month in map(int, initialization_months):
+            attrs = _skill_attrs(
+                field=field, source_tag="CESM-SMYLE", init_month=init_month,
+                initialization_years=(int(years[0]), int(years[-1])),
+                climatology_years=climatology_years,
+                reference_product=str(cfg["obs_product"]), reference_variable=obs_name,
+                target_grid=grid_name,
+            )
+            path = _monthly_path(diagnostic_root, "CESM-SMYLE", cache_realm, field,
+                                 init_month, int(year_end), grid_token)
+            if not force_compute and _cache_is_current(path, attrs):
+                print(f"Reusing monthly skill cache: {path}")
+                outputs.append(path)
+                continue
+            print(f"Building monthly skill cache: CESM-SMYLE, init={init_month:02d}, field={field}")
+            monthly = smyle_access.load_benchmark(
+                field=smyle_field, init_month=init_month, benchmark_dir=benchmark_dir,
+                nens=int(nens), nlead=int(nlead), freq="mon",
+            )
+            try:
+                start_years = np.asarray([int(str(value)[:4]) for value in monthly["Y"].values])
+                monthly = monthly.isel(Y=np.flatnonzero((start_years >= years[0]) & (start_years <= years[-1])))
+                model = smyle_convert(_on_grid(monthly[smyle_field].rename(field), target, field=field))
+                anomaly, _ = stats.remove_drift(model, monthly["time"], *map(int, climatology_years))
+                produce_monthly_skill_cache(
+                    anomaly, monthly["time"], obs_ready,
+                    climatology_years=climatology_years, cache_path=path,
+                    expected_attrs=attrs, force_compute=True,
+                    lead_start=1, lead_end=int(nlead), detrend=True,
+                ).close()
+                outputs.append(path)
+            finally:
+                monthly.close()
+        return outputs
+    finally:
+        obs.close()
+
+
 def build_atmospheric_monthly_skill_caches(
     *, field: str, source_tags: Mapping[str, str], cases: Mapping[str, Mapping],
     variable_config: Mapping[str, object], diagnostic_root: str | Path,
@@ -142,9 +236,9 @@ def build_atmospheric_monthly_skill_caches(
     initialization_months: Sequence[int] = (5, 11),
     climatology_years: tuple[int, int] = (1981, 2010),
     members: Sequence[str] = tuple(f"EN{i:02d}" for i in range(10)),
-    nlead: int = 24, cache_realm: str = "atm",
+    nlead: int = 24, cache_realm: str = "atm", grid_degrees: float = 5.0,
 ) -> list[Path]:
-    """Build independent monthly atmosphere/ocean skill caches.
+    """Build independent monthly atmosphere/ocean/sea-ice skill caches.
 
     Every archive and variable choice is supplied by the calling driver.  The
     function therefore contains reusable processing only and has no notebook
@@ -169,25 +263,12 @@ def build_atmospheric_monthly_skill_caches(
         raise ValueError(f"No E3SM case configuration for source tags {sorted(unknown)}")
 
     years = np.arange(int(initialization_year_start), int(year_end) + 1)
-    target = regrid.make_latlon_grid(5.0, 5.0)
-    obs_window = dict(
-        start_year=str(cfg["obs_year_start"]), end_year=str(cfg["obs_year_end"]),
-        chunks={"time": 24, "lat": 90, "lon": 180},
-    )
-    if cfg.get("obs_path_pattern"):
-        obs = data_access_obs.get_monthly_data_from_pattern(
-            str(cfg["obs_path_pattern"]), str(cfg["obs_variable"]), **obs_window
-        )
-    else:
-        obs = data_access_obs.get_monthly_data(
-            obs_dir=str(observation_root), product=str(cfg["obs_product"]), field=field,
-            field_map={field: str(cfg["obs_variable"])}, **obs_window,
-        )
+    target = regrid.make_latlon_grid(float(grid_degrees), float(grid_degrees))
+    grid_name, grid_token = _grid_names(grid_degrees)
+    obs = _open_reference(cfg, field, observation_root)
     pre_regrid_convert = cfg.get("pre_regrid_convert") or (lambda data: data)
     try:
         obs_name = str(cfg["obs_variable"])
-        if obs_name not in obs:
-            raise KeyError(f"Observation dataset does not contain {obs_name!r}")
         obs_ready = cfg["obs_convert"](_on_grid(obs[obs_name], target, field=obs_name))
         outputs: list[Path] = []
         for source_tag in source_tags.values():
@@ -198,11 +279,11 @@ def build_atmospheric_monthly_skill_caches(
                     initialization_years=(int(years[0]), int(years[-1])),
                     climatology_years=climatology_years,
                     reference_product=str(cfg["obs_product"]),
-                    reference_variable=obs_name,
+                    reference_variable=obs_name, target_grid=grid_name,
                 )
                 path = _monthly_path(
                     diagnostic_root, source_tag, cache_realm, field,
-                    init_month, int(year_end),
+                    init_month, int(year_end), grid_token,
                 )
                 if not force_compute and _cache_is_current(path, attrs):
                     print(f"Reusing monthly skill cache: {path}")

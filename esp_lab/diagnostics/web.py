@@ -313,15 +313,16 @@ def _infer_shortname_and_type(
     btn_type = "Diagnostic"
 
     if group == "REGIONAL_SKILL":
-        match = re.search(r"regional_acc_(?:nrmse_)?(atm|land|lnd|ocn)_([^_]+)_(.+)$", stem_lower)
+        match = re.search(r"regional_acc_(?:nrmse_)?(atm|land|lnd|ocn|ice)_([^_]+)_(.+)$", stem_lower)
         if match:
             realm, field, region = match.groups()
-            realm_label = {"atm": "Atmosphere", "land": "Land", "lnd": "Land", "ocn": "Ocean"}[realm]
+            realm_label = {"atm": "Atmosphere", "land": "Land", "lnd": "Land", "ocn": "Ocean", "ice": "Sea Ice"}[realm]
             shortname = f"{realm_label} · {field.upper()}"
             btn_type = {
                 "global": "Global", "land": "Land", "ocean": "Ocean",
                 "tropics": "Tropics", "nhex": "NH Extratropics", "shex": "SH Extratropics",
                 "conus": "CONUS", "na_box": "North America", "eurasia_box": "Eurasia",
+                "arctic": "Arctic", "antarctic": "Antarctic",
             }.get(region, region.replace("_", " ").title())
         else:
             btn_type = "Regional ACC / nRMSE"
@@ -2651,13 +2652,13 @@ def _build_html_template(manifest: dict) -> str:
             let btnRank;
 
             if (group === "REGIONAL_SKILL") {
-                const match = stemLower.match(/regional_acc_(?:nrmse_)?(atm|land|lnd|ocn)_([^_]+)_(.+)$/);
+                const match = stemLower.match(/regional_acc_(?:nrmse_)?(atm|land|lnd|ocn|ice)_([^_]+)_(.+)$/);
                 btnType = "Regional ACC / nRMSE";
                 if (match) {
-                    const realms = {atm: "Atmosphere", land: "Land", lnd: "Land", ocn: "Ocean"};
+                    const realms = {atm: "Atmosphere", land: "Land", lnd: "Land", ocn: "Ocean", ice: "Sea Ice"};
                     const regions = {global: "Global", land: "Land", ocean: "Ocean", tropics: "Tropics",
                         nhex: "NH Extratropics", shex: "SH Extratropics", conus: "CONUS",
-                        na_box: "North America", eurasia_box: "Eurasia"};
+                        na_box: "North America", eurasia_box: "Eurasia", arctic: "Arctic", antarctic: "Antarctic"};
                     shortname = `${realms[match[1]]} · ${match[2].toUpperCase()}`;
                     btnType = regions[match[3]] || match[3].split("_").map(
                         word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
