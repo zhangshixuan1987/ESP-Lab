@@ -405,13 +405,20 @@ def corr_and_p(
     return r.rename("correlation"), p.rename("pvalue"), n.rename("sample_count")
 
 
+# Correlation sample thresholds shared by every teleconnection notebook (3b,
+# 4c, 5b). One value per variable, set by its observational record: every
+# reference covers the 1980-2018 starts except C3S TWSA (GRACE, from 2002).
+DEFAULT_MINIMUM_YEARS = 20
+MINIMUM_YEARS_BY_VARIABLE = {"TWS": 7}
+
+
 def minimum_years_for_variable(config: Mapping[str, Any], variable: str) -> int:
     """Return the validated correlation sample threshold for one variable."""
     analysis = config.get("analysis", {})
-    overrides = analysis.get("minimum_years_by_variable", {})
+    overrides = analysis.get("minimum_years_by_variable", MINIMUM_YEARS_BY_VARIABLE)
     if not isinstance(overrides, Mapping):
         raise TypeError("analysis.minimum_years_by_variable must be a mapping")
-    value = overrides.get(variable, analysis.get("minimum_years", 20))
+    value = overrides.get(variable, analysis.get("minimum_years", DEFAULT_MINIMUM_YEARS))
     if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 3:
         raise ValueError("minimum_years thresholds must be integers of at least 3")
     return int(value)

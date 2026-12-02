@@ -189,7 +189,8 @@ def test_short_observed_record_uses_the_per_variable_minimum(monkeypatch):
     monkeypatch.setattr(mov_telecon, "open_mov_inputs", lambda *a, **k: _synthetic_mov_inputs(2002))
     config = {
         "selection": {"climatology_years": (1981, 2010), "verification_years": (1980, 2018), "leads": "all"},
-        "analysis": {"detrend": False, "minimum_years": 20, "area_weighted": False},
+        "analysis": {"detrend": False, "minimum_years": 20, "area_weighted": False,
+                     "minimum_years_by_variable": {}},
     }
     flat = mov_telecon.compute_system_mov_teleconnection("E3SM-FOSIRL", 5, "TWS", config)
     assert flat.observed_correlation.isnull().all()      # 17 GRACE-era years < 20
@@ -199,3 +200,35 @@ def test_short_observed_record_uses_the_per_variable_minimum(monkeypatch):
     tws = mov_telecon.compute_system_mov_teleconnection("E3SM-FOSIRL", 5, "TWS", config)
     assert tws.observed_correlation.notnull().all()
     assert int(tws.observed_sample_count.max()) == 17
+
+
+def test_teleconnection_notebooks_share_the_per_variable_minimum_years():
+    """3b, 4c and 5b use one threshold per variable, the shared module values."""
+    import ast
+    import json
+    import re
+    from pathlib import Path
+
+    from workflows.diagnostics import sst_teleconnections as st
+
+    root = Path(__file__).resolve().parents[1] / "jupyter"
+    for name in ("3b_sst_telecon", "4c_eli_telecon", "5b_atm_mov_telecon", "5b_ocn_mov_telecon"):
+        source = "".join(
+            "".join(cell["source"])
+            for cell in json.loads((root / f"{name}.ipynb").read_text())["cells"]
+            if cell["cell_type"] == "code"
+        )
+        default = re.search(r'"minimum_years":\s*([^,\n]+),', source).group(1)
+        by_variable = re.search(r'"minimum_years_by_variable":\s*(\{[^}]*\})', source).group(1)
+        assert ast.literal_eval(default) == st.DEFAULT_MINIMUM_YEARS, name
+        assert ast.literal_eval(by_variable) == st.MINIMUM_YEARS_BY_VARIABLE, name
+
+
+def test_minimum_years_defaults_follow_the_observational_record():
+    from workflows.diagnostics import sst_teleconnections as st
+
+    assert st.minimum_years_for_variable({}, "TWS") == 7
+    assert st.minimum_years_for_variable({}, "PRECT") == 20
+    config = {"analysis": {"minimum_years": 15, "minimum_years_by_variable": {"TWS": 10}}}
+    assert st.minimum_years_for_variable(config, "TWS") == 10
+    assert st.minimum_years_for_variable(config, "SST") == 15
