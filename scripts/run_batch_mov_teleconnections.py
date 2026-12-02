@@ -405,149 +405,28 @@ def plot_fidelity_summary(
     variable: str,
     out_file: Path,
 ) -> None:
-    fontz = 14
-    fs_suptitle = fontz * 1.0
-    fs_col_title = fontz * 0.95
-    fs_axis_label = fontz * 0.9
-    fs_axis_ticks = fontz * 0.85
-    fs_legend = fontz * 0.85
+    """Shared figure (workflows/diagnostics/telecon_summary_figure.py), as in 3b/4c/5b."""
+    from workflows.diagnostics import telecon_summary_figure as telecon_figures
 
-    figsize = (8.5, 10.5)
-    layout_rect = (0.02, 0.055, 0.98, 0.96)
-    suptitle_y = 0.985
-    col_title_pad = 10
-    lead_pad = 0.8
-
-    series_linewidth = 1.5
-    series_markersize = 6
-    grid_color = "0.88"
-    grid_linewidth = 0.6
-    grid_linestyle = "-"
-    grid_alpha = 0.7
-
-    ref_amplitude = 1.0
-    ref_amplitude_style = dict(color="0.55", linestyle="--", linewidth=0.9, alpha=0.7)
-    ref_correlation = 0.0
-    ref_correlation_style = dict(color="0.65", linestyle=":", linewidth=0.8, alpha=0.6)
-    ref_sign_agreement = 0.5
-    ref_sign_agreement_style = dict(color="0.65", linestyle=":", linewidth=0.8, alpha=0.6)
-
-    legend_loc = "lower center"
-    legend_bbox = (0.5, 0.015)
-    legend_framealpha = 0.9
-    legend_edgecolor = "0.8"
-
-    system_styles = {
-        "E3SM-4DEnVarOcn": {"short_name": "4DEnVarOcn", "color": "tab:purple", "marker": "o"},
-        "E3SM-FOSIRL": {"short_name": "FOSIRL", "color": "black", "marker": "s"},
-        "E3SM-Reanalysis": {"short_name": "Reanalysis", "color": "tab:blue", "marker": "D"},
-        "BruteForce": {"short_name": "BruteForce", "color": "tab:green", "marker": "^"},
-        "E3SM-BruteForce": {"short_name": "BruteForce", "color": "tab:green", "marker": "^"},
-    }
-
-    summary_metrics = ["pattern_correlation", "centered_rmse", "amplitude_ratio", "sign_agreement_fraction"]
-    ylabels = ["Pattern correlation", "Centered RMSE", "Amplitude ratio", "Sign agreement"]
-    plot_systems = [
-        s for s in config["selection"]["systems"]
-        if s in set(metrics_ds.system.values.astype(str))
+    systems = [
+        system for system in config["selection"]["systems"]
+        if system in mov_telecon.E3SM_CASES and system in set(metrics_ds.system.values.astype(str))
     ]
-    plot_months = [
-        int(m) for m in config["selection"]["init_months"]
-        if int(m) in set(map(int, metrics_ds.init_month.values))
+    init_months = [
+        int(month) for month in config["selection"]["init_months"]
+        if int(month) in set(map(int, metrics_ds.init_month.values))
     ]
-    figure_dpi = config["figures"].get("dpi", 300)
-    index_display = mode
-
-    valid_leads = [
-        int(lead) - 2 for lead in metrics_ds.L.values
-        if np.any(np.isfinite(metrics_ds.pattern_correlation.sel(variable=variable, L=lead)))
-    ]
-
-    nrows = len(summary_metrics)
-    ncols = len(plot_months)
-    fig, axes = plt.subplots(
-        nrows, ncols,
-        figsize=figsize,
-        sharex=True,
-        sharey="row",
-        squeeze=False,
+    fig = telecon_figures.plot_fidelity_summary(
+        metrics_ds,
+        variable=variable,
+        index_display=mode.replace("Nino", "Niño"),
+        systems=systems,
+        display_names={system: mov_telecon.E3SM_CASES[system]["display_name"] for system in systems},
+        init_months=init_months,
+        initialization_years=tuple(config["inputs"]["initialization_years"]),
     )
-
-    for col, init_month in enumerate(plot_months):
-        month_label = pd.Timestamp(2000, int(init_month), 1).strftime("%b")
-        col_title = f"{month_label} Initialization"
-
-        for row, (metric, ylabel) in enumerate(zip(summary_metrics, ylabels)):
-            ax = axes[row, col]
-            if metric == "amplitude_ratio":
-                ax.axhline(ref_amplitude, **ref_amplitude_style, zorder=1)
-            elif metric == "pattern_correlation":
-                ax.axhline(ref_correlation, **ref_correlation_style, zorder=1)
-            elif metric == "sign_agreement_fraction":
-                ax.axhline(ref_sign_agreement, **ref_sign_agreement_style, zorder=1)
-
-            for system in metrics_ds.system.values:
-                sys_str = str(system)
-                if sys_str not in mov_telecon.E3SM_CASES:
-                    continue
-                series = metrics_ds[metric].sel(
-                    variable=variable, system=sys_str, init_month=init_month
-                )
-                if series.isnull().all():
-                    continue
-
-                style = METHOD_STYLES.get(sys_str, {
-                    "color": mov_telecon.E3SM_CASES[sys_str]["color"],
-                    "marker": "o",
-                    "short_name": mov_telecon.E3SM_CASES[sys_str]["display_name"],
-                })
-
-                leads_display = series.L.astype(int) - 2
-                ax.plot(
-                    leads_display, series,
-                    marker=style["marker"],
-                    markersize=series_markersize,
-                    linewidth=series_linewidth,
-                    color=style["color"],
-                    label=mov_telecon.E3SM_CASES[sys_str]["display_name"],
-                    zorder=3,
-                )
-
-            ax.grid(True, linestyle=grid_linestyle, color=grid_color, linewidth=grid_linewidth, alpha=grid_alpha)
-            ax.tick_params(labelsize=fs_axis_ticks)
-
-            if row == 0:
-                ax.set_title(col_title, fontsize=fs_col_title, fontweight="bold", pad=col_title_pad)
-            if col == 0:
-                ax.set_ylabel(ylabel, fontsize=fs_axis_label, fontweight="bold")
-            if row == nrows - 1:
-                ax.set_xlabel("Lead time (months)", fontsize=fs_axis_label)
-                if valid_leads:
-                    ax.set_xticks(valid_leads)
-                    ax.set_xlim(valid_leads[0] - lead_pad, valid_leads[-1] + lead_pad)
-
-    handles, labels = axes[0, 0].get_legend_handles_labels()
-    if handles:
-        fig.legend(
-            handles, labels,
-            loc=legend_loc,
-            ncol=len(handles),
-            fontsize=fs_legend,
-            frameon=True,
-            framealpha=legend_framealpha,
-            edgecolor=legend_edgecolor,
-            bbox_to_anchor=legend_bbox,
-        )
-
-    fig.suptitle(
-        f"{index_display}–{variable} Teleconnection Fidelity Summary",
-        fontsize=fs_suptitle,
-        fontweight="bold",
-        y=suptitle_y,
-    )
-    plt.tight_layout(rect=layout_rect)
     out_file.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_file, dpi=figure_dpi, bbox_inches="tight")
+    fig.savefig(out_file, dpi=config["figures"].get("dpi", 300), bbox_inches="tight")
     plt.close(fig)
 
 
@@ -558,287 +437,28 @@ def plot_taylor_diagram(
     variable: str,
     out_file: Path,
 ) -> None:
-    fontz = 14
-    fs_suptitle = fontz * 1.0
-    fs_panel_title = fontz * 0.95
-    fs_axis_label = fontz * 0.9
-    fs_corr_arc = fontz * 0.85
-    fs_ticks = fontz * 0.85
-    fs_legend = fontz * 0.9
-    fs_lead_annot = fontz * 0.8
-    fs_crmse_clabel = fontz * 0.8
+    """Shared figure (workflows/diagnostics/telecon_summary_figure.py), as in 3b/4c/5b."""
+    from workflows.diagnostics import telecon_summary_figure as telecon_figures
 
-    r_max = 1.6
-    r_ticks = [0.5, 1.0, 1.5]
-    crmse_levels = [0.25, 0.50, 0.75, 1.00, 1.25]
-    corr_label_offset = 1.13
-
-    grid_color = "0.85"
-    grid_linewidth = 0.6
-    grid_linestyle = "-"
-    crmse_contour_color = "0.70"
-    crmse_contour_style = ":"
-    crmse_contour_width = 0.7
-    crmse_contour_alpha = 0.7
-    crmse_clabel_color = "0.45"
-
-    ref_circle_color = "0.35"
-    ref_circle_style = "--"
-    ref_circle_width = 0.9
-    ref_circle_alpha = 0.6
-    ref_marker = "*"
-    ref_marker_size = 11
-    ref_marker_color = "gold"
-    ref_marker_edgecolor = "black"
-    ref_marker_edgewidth = 0.9
-
-    connect_leads = True
-    traj_linewidth = 1.1
-    traj_line_alpha = 0.35
-    marker_size_range = (5.0, 10.5)
-    marker_alpha_range = (0.45, 0.95)
-
-    annot_boxstyle = "round,pad=0.12"
-    annot_facecolor = "white"
-    annot_alpha = 0.75
-    annot_xytext = (0, 6)
-
-    panel_figsize_width_per_month = 7.5
-    panel_figsize_height = 7.0
-    panel_title_pad = 24
-    suptitle_y = 0.98
-    adjust_bottom = 0.14
-    adjust_top = 0.86
-    adjust_wspace = 0.32
-
-    legend_loc = "lower center"
-    legend_bbox = (0.5, 0.01)
-    legend_framealpha = 0.9
-    legend_edgecolor = "0.8"
-
-    METHOD_STYLES = {
-        "E3SM-FOSIRL": {"short_name": "FOSIRL", "color": "black", "marker": "s"},
-        "E3SM-Reanalysis": {"short_name": "Reanalysis", "color": "tab:blue", "marker": "D"},
-        "E3SM-4DEnVarOcn": {"short_name": "4DEnVarOcn", "color": "tab:purple", "marker": "o"},
-        "BruteForce": {"short_name": "BruteForce", "color": "tab:green", "marker": "^"},
-        "E3SM-BruteForce": {"short_name": "BruteForce", "color": "tab:green", "marker": "^"},
-    }
-
-    figure_dpi = config["figures"].get("dpi", 300)
-    plot_months = [
-        int(m) for m in config["selection"]["init_months"]
-        if int(m) in set(map(int, metrics_ds.init_month.values))
+    systems = [
+        system for system in config["selection"]["systems"]
+        if system in mov_telecon.E3SM_CASES and system in set(metrics_ds.system.values.astype(str))
     ]
-    index_display = mode
-
-    min_corr = float(metrics_ds.pattern_correlation.sel(variable=variable).min(skipna=True))
-    thetamax = 180 if min_corr < 0 else 90
-
-    if thetamax == 90:
-        corr_ticks = np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99])
-        th_ref = np.linspace(0, np.pi / 2, 100)
-        corr_label_angle = np.deg2rad(45)
-        corr_label_rotation = -45
-    else:
-        corr_ticks = np.array([-0.9, -0.7, -0.5, -0.3, -0.1, 0.0, 0.1, 0.3, 0.5, 0.7, 0.9, 0.95, 0.99])
-        th_ref = np.linspace(0, np.pi, 100)
-        corr_label_angle = np.deg2rad(90)
-        corr_label_rotation = 0
-
-    fig = plt.figure(figsize=(panel_figsize_width_per_month * len(plot_months), panel_figsize_height))
-    legend_handles = []
-    legend_labels = []
-
-    for idx, init_month in enumerate(plot_months):
-        ax = fig.add_subplot(1, len(plot_months), idx + 1, projection="polar")
-        ax.set_thetamin(0)
-        ax.set_thetamax(thetamax)
-        ax.set_ylim(0, r_max)
-
-        ax.grid(True, color=grid_color, linewidth=grid_linewidth, linestyle=grid_linestyle)
-
-        theta_ticks = np.arccos(corr_ticks)
-        ax.set_xticks(theta_ticks)
-        ax.set_xticklabels([f"{c:.2g}" for c in corr_ticks], fontsize=fs_ticks, color="0.25")
-
-        ax.set_yticks(r_ticks)
-        ax.set_yticklabels([f"{t:.1f}" for t in r_ticks], fontsize=fs_ticks, color="0.25")
-
-        ax.set_xlabel(
-            r"Normalized Standard Deviation ($\sigma_m / \sigma_o$)",
-            fontsize=fs_axis_label,
-            labelpad=12,
-            color="0.2",
-        )
-
-        ax.text(
-            corr_label_angle,
-            r_max * corr_label_offset,
-            "Pattern Correlation",
-            fontsize=fs_corr_arc,
-            ha="center",
-            va="bottom",
-            rotation=corr_label_rotation,
-            color="0.3",
-        )
-
-        rs = np.linspace(0, r_max, 150)
-        thetas = np.linspace(0, np.deg2rad(thetamax), 150)
-        R_grid, TH_grid = np.meshgrid(rs, thetas)
-        X_grid = R_grid * np.cos(TH_grid)
-        Y_grid = R_grid * np.sin(TH_grid)
-        E_grid = np.sqrt((X_grid - 1.0) ** 2 + Y_grid ** 2)
-        cs = ax.contour(
-            TH_grid,
-            R_grid,
-            E_grid,
-            levels=crmse_levels,
-            colors=crmse_contour_color,
-            linestyles=crmse_contour_style,
-            linewidths=crmse_contour_width,
-            alpha=crmse_contour_alpha,
-        )
-        ax.clabel(cs, inline=True, fontsize=fs_crmse_clabel, fmt="%.2f", colors=crmse_clabel_color)
-
-        ax.plot(
-            th_ref,
-            np.ones_like(th_ref),
-            color=ref_circle_color,
-            linestyle=ref_circle_style,
-            linewidth=ref_circle_width,
-            alpha=ref_circle_alpha,
-        )
-
-        ref_line, = ax.plot(
-            0,
-            1.0,
-            marker=ref_marker,
-            markersize=ref_marker_size,
-            color=ref_marker_color,
-            markeredgecolor=ref_marker_edgecolor,
-            markeredgewidth=ref_marker_edgewidth,
-            linestyle="none",
-            zorder=6,
-        )
-        if idx == 0:
-            legend_handles.append(ref_line)
-            legend_labels.append("Reference (Obs)")
-
-        for system in metrics_ds.system.values:
-            sys_str = str(system)
-            if sys_str not in METHOD_STYLES:
-                continue
-            style = METHOD_STYLES[sys_str]
-            sub = metrics_ds.sel(variable=variable, system=sys_str, init_month=init_month)
-            r_vals = sub.amplitude_ratio.values
-            p_vals = sub.pattern_correlation.values
-            leads = sub.L.values
-
-            valid = (
-                np.isfinite(r_vals)
-                & np.isfinite(p_vals)
-                & (p_vals >= (-1.0 if thetamax == 180 else 0.0))
-                & (p_vals <= 1.0)
-            )
-            if not np.any(valid):
-                continue
-
-            thetas_mod = np.arccos(p_vals[valid])
-            rs_mod = r_vals[valid]
-            leads_valid = leads[valid]
-            n_pts = len(leads_valid)
-
-            color = style["color"]
-            marker_shape = style["marker"]
-            short_name = style["short_name"]
-
-            if connect_leads:
-                ax.plot(
-                    thetas_mod,
-                    rs_mod,
-                    color=color,
-                    linestyle="-",
-                    linewidth=traj_linewidth,
-                    alpha=traj_line_alpha,
-                    zorder=4,
-                )
-
-            s_min, s_max = marker_size_range
-            a_min, a_max = marker_alpha_range
-            sizes = np.linspace(s_min, s_max, n_pts)
-            alphas = np.linspace(a_min, a_max, n_pts)
-
-            for k, (th, r, l, sz, al) in enumerate(zip(thetas_mod, rs_mod, leads_valid, sizes, alphas)):
-                lead_label = display_lead(l)
-                ax.plot(
-                    th,
-                    r,
-                    marker=marker_shape,
-                    markersize=sz,
-                    color=color,
-                    alpha=al,
-                    markeredgecolor="black" if (k == 0 or k == n_pts - 1) else color,
-                    markeredgewidth=0.9 if (k == 0 or k == n_pts - 1) else 0.4,
-                    zorder=5,
-                )
-                if k == 0 or k == n_pts - 1:
-                    ax.annotate(
-                        f"L{lead_label}",
-                        xy=(th, r),
-                        xytext=annot_xytext,
-                        textcoords="offset points",
-                        fontsize=fs_lead_annot,
-                        ha="center",
-                        va="bottom",
-                        color=color,
-                        fontweight="bold",
-                        bbox=dict(boxstyle=annot_boxstyle, facecolor=annot_facecolor, edgecolor="none", alpha=annot_alpha),
-                        zorder=7,
-                    )
-
-            if idx == 0:
-                h_line, = ax.plot(
-                    [], [],
-                    marker=marker_shape,
-                    markersize=8,
-                    color=color,
-                    linestyle="-",
-                    linewidth=traj_linewidth,
-                    markeredgecolor="black",
-                    markeredgewidth=0.8,
-                )
-                legend_handles.append(h_line)
-                legend_labels.append(short_name)
-
-        ax.set_title(
-            f"{initialization_label(init_month)} initialization",
-            fontsize=fs_panel_title,
-            fontweight="bold",
-            pad=panel_title_pad,
-        )
-
-    fig.suptitle(
-        f"{index_display}–{variable} Teleconnection Fidelity",
-        fontsize=fs_suptitle,
-        fontweight="bold",
-        y=suptitle_y,
+    init_months = [
+        int(month) for month in config["selection"]["init_months"]
+        if int(month) in set(map(int, metrics_ds.init_month.values))
+    ]
+    fig = telecon_figures.plot_taylor_diagram(
+        metrics_ds,
+        variable=variable,
+        index_display=mode.replace("Nino", "Niño"),
+        systems=systems,
+        display_names={system: mov_telecon.E3SM_CASES[system]["display_name"] for system in systems},
+        init_months=init_months,
+        initialization_years=tuple(config["inputs"]["initialization_years"]),
     )
-
-    fig.legend(
-        legend_handles,
-        legend_labels,
-        loc=legend_loc,
-        ncol=len(legend_handles),
-        fontsize=fs_legend,
-        frameon=True,
-        framealpha=legend_framealpha,
-        edgecolor=legend_edgecolor,
-        bbox_to_anchor=legend_bbox,
-    )
-
-    plt.subplots_adjust(bottom=adjust_bottom, top=adjust_top, wspace=adjust_wspace)
     out_file.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_file, dpi=figure_dpi, bbox_inches="tight")
+    fig.savefig(out_file, dpi=config["figures"].get("dpi", 300), bbox_inches="tight")
     plt.close(fig)
 
 
