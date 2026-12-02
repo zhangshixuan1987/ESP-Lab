@@ -159,3 +159,33 @@ def test_amv_box_index_is_box_minus_near_global_mean():
                                amv_box_index(field, mask & ~land).values)
     assert ALTERNATE_INDICES["AMO"]["variable"] == "amo_box"
     assert ALTERNATE_INDICES["NAO"] == {"method": "station", "variable": "nao_station", "title": "Station-based"}
+
+
+def test_seasonal_skill_index_scores_three_month_means_for_monthly_products():
+    import numpy as np
+    import xarray as xr
+    from workflows.modes_of_variability.analysis import seasonal_reference_index, seasonal_skill_index
+
+    leads = np.arange(1, 25)
+    target = (5 + leads - 1 - 1) % 12 + 1                       # May start: L=1 is May
+    values = np.broadcast_to(leads.astype(float)[None, :, None], (2, 24, 3)).copy()
+    monthly = xr.Dataset(
+        {"mode_index": (("Y", "L", "M"), values), "target_month": ("L", target),
+         "valid_time": (("Y", "L"), np.zeros((2, 24)))},
+        coords={"Y": [1980, 1981], "L": leads},
+    )
+    index, time = seasonal_skill_index(monthly)
+    assert list(index.L.values) == [3, 6, 9, 12, 15, 18, 21]       # JJA, SON, DJF, ...; L=24 lacks month 25
+    np.testing.assert_allclose(index.isel(Y=0, M=0).values, [3, 6, 9, 12, 15, 18, 21])  # mean of L-1..L+1
+    assert time.sizes["L"] == 7
+    nmme_like = monthly.isel(L=slice(0, 12))                          # NMME: 12 monthly leads
+    assert list(seasonal_skill_index(nmme_like)[0].L.values) == [3, 6, 9]
+
+    seasonal = monthly.isel(L=slice(2, None, 3))                     # pressure-mode products: L=3,6,...
+    index, _ = seasonal_skill_index(seasonal)
+    np.testing.assert_array_equal(index.values, seasonal["mode_index"].values)  # unchanged
+
+    ref = xr.Dataset({"mode_index": ("time", np.arange(12.0))}, attrs={"frequency": "monthly"})
+    np.testing.assert_allclose(seasonal_reference_index(ref).values[1:-1], np.arange(1.0, 11.0))
+    ref.attrs["frequency"] = "seasonal"
+    np.testing.assert_array_equal(seasonal_reference_index(ref).values, np.arange(12.0))

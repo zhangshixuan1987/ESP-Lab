@@ -1991,6 +1991,44 @@ def station_nao_obs(data: xr.DataArray, definition: StationNaoDefinition) -> xr.
     ).rename("nao_station")
 
 
+SEASON_CENTRE_MONTHS = (1, 4, 7, 10)  # DJF, MAM, JJA, SON
+
+
+def seasonal_skill_index(
+    dataset: xr.Dataset, variable: str = "mode_index"
+) -> tuple[xr.DataArray, xr.DataArray]:
+    """Index and valid time at the lead seasons the skill figures score.
+
+    Leads are those whose centre month is Jan/Apr/Jul/Oct (DJF/MAM/JJA/SON).
+    Monthly products (SST modes: consecutive monthly leads) are first averaged
+    over the three months centred on each lead, so a season scores its 3-month
+    mean and not its centre month; a season whose last month is beyond the
+    product's leads is dropped. Seasonal products (pressure modes) already hold
+    3-month means.
+    """
+    index, time = dataset[variable], dataset["valid_time"]
+    if "target_month" not in dataset:
+        return index, time
+    leads = np.asarray(dataset["L"].values, dtype=int)
+    seasonal = np.isin(np.asarray(dataset["target_month"].values, dtype=int), SEASON_CENTRE_MONTHS)
+    if leads.size > 1 and np.all(np.diff(leads) == 1):
+        index = index.rolling(L=3, center=True, min_periods=3).mean().assign_attrs(
+            index.attrs, seasonal_mean="3-month mean centred on each lead")
+        seasonal &= (leads > leads.min()) & (leads < leads.max())  # full 3-month window
+    skill_leads = leads[seasonal]
+    return index.sel(L=skill_leads), time.sel(L=skill_leads)
+
+
+def seasonal_reference_index(dataset: xr.Dataset, variable: str = "mode_index") -> xr.DataArray:
+    """Observed index matching ``seasonal_skill_index``: a monthly reference is
+    averaged over 3 months centred on each month; a seasonal one is unchanged."""
+    index = dataset[variable]
+    if str(dataset.attrs.get("frequency", "")) != "monthly":
+        return index
+    return index.rolling(time=3, center=True, min_periods=3).mean().assign_attrs(
+        index.attrs, seasonal_mean="3-month mean centred on each month")
+
+
 def amv_box_index(
     anomalies: xr.DataArray,
     ocean_mask: xr.DataArray,
