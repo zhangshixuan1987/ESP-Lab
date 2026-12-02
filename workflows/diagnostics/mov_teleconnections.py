@@ -21,6 +21,7 @@ from workflows.diagnostics.sst_teleconnections import (
     MEMBER_DIMS,
     assemble_teleconnection_dataset,
     corr_and_p,
+    minimum_years_for_variable,
     downstream_regrid_method,
     downstream_target_grid,
     ensemble_mean,
@@ -375,7 +376,10 @@ def compute_system_mov_teleconnection(
     fld_init_years = parse_init_years(fld_fcst[init_dim].values)
 
     common_years = sorted(list(set(idx_init_years) & set(fld_init_years) & set(range(y0, y1 + 1))))
-    if len(common_years) < config["analysis"].get("minimum_years", 20):
+    # Per-variable threshold, as in the SST/ELI teleconnections: short observed
+    # records (TWS starts with GRACE in 2002) need minimum_years_by_variable.
+    minimum_years = minimum_years_for_variable(config, variable)
+    if len(common_years) < minimum_years:
         raise ValueError(
             f"Insufficient common verification years ({len(common_years)}) for {system}, {variable}, init={init_month}"
         )
@@ -415,8 +419,8 @@ def compute_system_mov_teleconnection(
         if config["analysis"].get("detrend", True):
             xmod, ymod, xobs, yobs = map(linear_detrend, (xmod, ymod, xobs, yobs))
 
-        model_r, model_p, model_n = corr_and_p(xmod, ymod, minimum_years=config["analysis"].get("minimum_years", 20))
-        obs_r, obs_p, obs_n = corr_and_p(xobs, yobs, minimum_years=config["analysis"].get("minimum_years", 20))
+        model_r, model_p, model_n = corr_and_p(xmod, ymod, minimum_years=minimum_years)
+        obs_r, obs_p, obs_n = corr_and_p(xobs, yobs, minimum_years=minimum_years)
         model_r, obs_r = xr.align(model_r, obs_r, join="exact")
 
         metrics = weighted_spatial_metrics(
