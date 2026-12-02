@@ -205,3 +205,34 @@ def test_array_fingerprint_follows_values_and_coordinates():
     assert cross_source.array_fingerprint(base) == cross_source.array_fingerprint(base.copy())
     assert cross_source.array_fingerprint(base) != cross_source.array_fingerprint(base + 1e-6)
     assert cross_source.array_fingerprint(base) != cross_source.array_fingerprint(base.assign_coords(time=[2001, 2002]))
+
+
+def test_excluded_models_are_left_out_of_every_automatic_cohort(monkeypatch, tmp_path):
+    from workflows.modes_of_variability import cross_source
+
+    assert "COLA-RSMAS-CCSM3" in cross_source.NMME_EXCLUDED_MODELS
+    monkeypatch.setattr(cross_source, "NMME_EXCLUDED_MODELS", {"A": "excluded: bad archive"})
+    index, _ = _index(SPEC)
+    subset, dropped = select_nmme_cohort(index, (1982, 2010))
+    assert subset.attrs["nmme_models"] == "B,E"
+    assert dropped["A"] == "excluded: bad archive"
+    with pytest.raises(ValueError, match="bad archive"):
+        select_nmme_cohort(index, (1982, 2010), models=["A", "B"])
+
+    # Saved skill is keyed on the exclusion list, so changing it rebuilds.
+    model_file = tmp_path / "input.nc"
+    model_file.write_text("v1")
+    paths = {"seas": tmp_path / "skill.nc"}
+    calls = []
+
+    def build():
+        calls.append(1)
+        return {"seas": xr.Dataset({"corr": ("L", [0.5])}, coords={"L": [1]})}
+
+    settings = {"models": "auto"}
+    cross_source.load_or_build_nmme_skill(paths, build, inputs=[model_file], settings=settings)
+    cross_source.load_or_build_nmme_skill(paths, build, inputs=[model_file], settings=settings)
+    assert len(calls) == 1
+    monkeypatch.setattr(cross_source, "NMME_EXCLUDED_MODELS", {})
+    cross_source.load_or_build_nmme_skill(paths, build, inputs=[model_file], settings=settings)
+    assert len(calls) == 2

@@ -18,6 +18,10 @@ Notes
 - Regional SST anomalies are computed by removing a monthly climatology
   (ensemble-mean). For COLA-RSMAS-CCSM4 and NCEP-CFSv2, a split
   climatology is applied: 1982–1998 and 1999–2016.
+- COLA-RSMAS-CCSM3 is read normally here but left out of every NMME
+  comparison: its archived hindcasts have whole start dates offset by 1–2 K
+  (see ``NMME_EXCLUDED_MODELS`` in
+  ``workflows/modes_of_variability/cross_source.py``).
 """
 
 import os

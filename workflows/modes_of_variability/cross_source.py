@@ -1384,6 +1384,18 @@ def build_regional_sst_index_observation(field_cache: xr.Dataset, *, index: str)
 # every May and November start in 1982-2010; (1991, 2009) keeps all 23.
 NMME_DEFAULT_YEARS = (1982, 2010)
 NMME_MIN_MEMBERS = 4
+# Models left out of every NMME comparison (3a, 4a, 5a), with the reason shown
+# in the notebooks. COLA-RSMAS-CCSM3: in the IRI archive whole start dates are
+# offset by about 1-2 K over the North Atlantic and North Pacific in every member
+# and at every lead (e.g. November 2000: -1.5 to -2.4 K across 10-60N; also
+# 1999, 2001, 2005-2007, 2014-2015); no other NMME model shows this. Checked on
+# the raw downloaded SST, 2026-12-02.
+NMME_EXCLUDED_MODELS = {
+    "COLA-RSMAS-CCSM3": (
+        "excluded: corrupted hindcast start states in the IRI archive "
+        "(whole-ensemble SST offsets of 1-2 K, e.g. 2000, 2005-2007)"
+    ),
+}
 NMME_LINE_METHOD = (
     "skill of the equal-weight multi-model forecast: each model's ensemble mean, "
     "averaged over models with one weight per model"
@@ -1412,7 +1424,8 @@ def select_nmme_cohort(
 
     A model qualifies when every start year in ``years`` has at least
     ``min_members`` finite members at the first lead. ``models="auto"`` keeps all
-    qualifying models; an explicit list must qualify in full. Returns the subset
+    qualifying models except those in ``NMME_EXCLUDED_MODELS``; an explicit list
+    must qualify in full and may not name an excluded model. Returns the subset
     and ``{model: reason}`` for each model left out.
     """
     year0, year1 = (int(value) for value in years)
@@ -1429,12 +1442,18 @@ def select_nmme_cohort(
         unknown = sorted(set(requested) - set(groups))
         if unknown:
             raise ValueError(f"NMME models not in the product: {unknown}")
+        excluded = [model for model in requested if model in NMME_EXCLUDED_MODELS]
+        if excluded:
+            raise ValueError("; ".join(f"{model}: {NMME_EXCLUDED_MODELS[model]}" for model in excluded))
     first_lead = index.isel(L=0)
     while set(first_lead.dims) - {"Y", "M"}:
         first_lead = first_lead.isel({next(iter(set(first_lead.dims) - {"Y", "M"})): 0})
-    dropped: dict[str, str] = {}
+    dropped: dict[str, str] = {
+        model: NMME_EXCLUDED_MODELS[model]
+        for model in groups if requested is None and model in NMME_EXCLUDED_MODELS
+    }
     kept: list[str] = []
-    for model in requested or list(groups):
+    for model in requested or [model for model in groups if model not in dropped]:
         missing = [int(year) for year in wanted if year not in present]
         if not missing:
             counts = first_lead.sel(Y=wanted, M=groups[model]).notnull().sum("M")
@@ -1570,14 +1589,17 @@ def load_or_build_nmme_skill(
     ``paths`` maps each result name (e.g. ``"seas"``, ``"mon"``) to a fixed file
     name. The saved files are reused only if every one exists and records this
     cache version, the same NMME input files (path, size, modification time),
-    and the same ``settings`` (start years, models, reference fingerprint, ...).
+    and the same ``settings`` (start years, models, reference fingerprint, ...)
+    together with ``NMME_EXCLUDED_MODELS``.
     Otherwise ``build()`` runs and its results replace the files in place.
     Returns the results and whether they came from the saved files.
     """
     from esp_lab.leadtime_skill_cache import file_inventory_digest
 
     identity = file_inventory_digest(list(inputs))
-    settings_text = json.dumps(settings, sort_keys=True, default=str)
+    # The excluded-model list is part of every cohort, so it keys the cache too.
+    settings_text = json.dumps(
+        {**settings, "nmme_excluded_models": sorted(NMME_EXCLUDED_MODELS)}, sort_keys=True, default=str)
     if not force and all(Path(path).is_file() for path in paths.values()):
         cached: dict[str, xr.Dataset] = {}
         for name, path in paths.items():
