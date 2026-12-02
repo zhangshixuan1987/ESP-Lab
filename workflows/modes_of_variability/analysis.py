@@ -344,6 +344,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--nmme-workers",
+        type=int,
+        default=0,
+        help=(
+            "Processes that load NMME models in parallel (each model is "
+            "independent). 0 = one per model; 1 = sequential."
+        ),
+    )
+    parser.add_argument(
         "--nmme-sst-land-mask",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -2114,6 +2123,172 @@ def product_paths(
     return field_path, source_root / "modes" / mode.lower() / "indices" / index_name
 
 
+NMME_WORKER_THREADS = 4
+# 32 workers x 4 threads fill a 128-core node; further models wait in the pool.
+NMME_MAX_WORKERS = 32
+
+
+def nmme_worker_count(requested: int, model_count: int) -> int:
+    """Worker processes for ``model_count`` NMME models.
+
+    ``requested`` 0 (or negative) means one per model, capped at
+    ``NMME_MAX_WORKERS``; any request is limited to the number of models.
+    A result of 0 or 1 means the sequential path.
+    """
+    requested = int(requested)
+    wanted = model_count if requested <= 0 else requested
+    return max(0, min(wanted, model_count, NMME_MAX_WORKERS))
+
+
+def _nmme_field_chunks(field: xr.DataArray) -> dict[str, int]:
+    return {
+        "Y": min(5, field.sizes.get("Y", 1)),
+        "L": -1,
+        "M": 1,
+        "lat": min(36, field.sizes.get("lat", 1)),
+        "lon": min(72, field.sizes.get("lon", 1)),
+    }
+
+
+def _limit_worker_threads() -> None:
+    """Keep each NMME worker process to a few threads (many run per node)."""
+    import dask
+
+    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ[name] = str(NMME_WORKER_THREADS)
+    dask.config.set(scheduler="threads", num_workers=NMME_WORKER_THREADS)
+
+
+def _prepare_nmme_model(
+    model: str,
+    init_month: int,
+    settings: dict[str, object],
+    args: argparse.Namespace,
+    destination_grid: xr.Dataset,
+) -> tuple[xr.DataArray, xr.DataArray, xr.DataArray, xr.DataArray]:
+    """Load, regrid and drift-correct one NMME model (in memory).
+
+    Returns the regridded field, its target times, the anomalies (the model's
+    own lead-dependent drift removed) and that drift climatology. Models are
+    independent, so this runs the same in the parent or a worker process.
+    """
+    field = str(settings["field"])
+    years = list(range(args.start_year, args.end_year + 1))
+    model_args = copy.copy(args)
+    model_args.nmme_models = [model]
+    processed = None
+    try:
+        processed = nmme_field_dataset(init_month, settings, model_args)
+        processed = mask_all_zero_fields(processed, field, label=f"NMME {model} init {init_month:02d}")
+        if settings["frequency"] == "seasonal":
+            processed_for_field = cal.mon_to_seas_dask(processed)
+        else:
+            processed_for_field = processed
+        selected = select_field(processed_for_field, field)
+        processed_for_field, selected = drop_empty_leads(
+            processed_for_field,
+            selected,
+        )
+        data = convert_units(selected, field).rename(field)
+        source_dataset = data.to_dataset()
+        regridder = regrid.make_regridder(
+            source_dataset,
+            destination_grid,
+            method=args.regrid_method,
+            periodic=not args.no_periodic,
+        )
+        model_regridded = regridder(source_dataset)[field]
+        model_regridded.attrs.update(data.attrs)
+        model_regridded = common_year_subset(
+            model_regridded,
+            years,
+        ).astype("float32").compute()
+        # Same chunks as the sequential build, so the drift means reduce identically.
+        chunked = model_regridded.chunk(_nmme_field_chunks(model_regridded))
+        model_time = common_year_subset(
+            processed_for_field["time"],
+            years,
+        ).load()
+        model_anomaly, model_climatology = stats.remove_drift(
+            chunked,
+            model_time,
+            args.clim_start,
+            args.clim_end,
+        )
+        return model_regridded, model_time, model_anomaly.compute(), model_climatology.compute()
+    finally:
+        if processed is not None:
+            processed.close()
+
+
+def _load_nmme_models(
+    models: list[str],
+    init_month: int,
+    settings: dict[str, object],
+    args: argparse.Namespace,
+    destination_grid: xr.Dataset,
+):
+    """Yield ``(model, result, error)`` for each model, in the given order.
+
+    With ``args.nmme_workers`` other than 1, models load in parallel worker
+    processes (0 = one per model); results are still returned in model order,
+    so the combined product is the same as a sequential build.
+    """
+    # The CLI default (0) is one worker per model; callers that build their
+    # own args without the option keep the sequential path.
+    workers = nmme_worker_count(getattr(args, "nmme_workers", 1), len(models))
+    if workers <= 1:
+        for number, model in enumerate(models, start=1):
+            LOG.info("NMME init %02d: loading model %d/%d: %s", init_month, number, len(models), model)
+            try:
+                yield model, _prepare_nmme_model(model, init_month, settings, args, destination_grid), None
+            except Exception as error:
+                yield model, None, error
+        return
+
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
+
+    LOG.info("NMME init %02d: loading %d models in %d worker processes", init_month, len(models), workers)
+    outcomes: dict[str, tuple[object, Exception | None]] = {}
+    broken: list[str] = []
+    try:
+        with ProcessPoolExecutor(
+            max_workers=workers,
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=_limit_worker_threads,
+        ) as pool:
+            futures = {
+                model: pool.submit(_prepare_nmme_model, model, init_month, settings, args, destination_grid)
+                for model in models
+            }
+            for number, model in enumerate(models, start=1):
+                try:
+                    outcomes[model] = (futures[model].result(), None)
+                    LOG.info("NMME init %02d: loaded model %d/%d: %s", init_month, number, len(models), model)
+                except BrokenProcessPool:
+                    broken.append(model)
+                except Exception as error:
+                    outcomes[model] = (None, error)
+    except BrokenProcessPool:
+        broken.extend(model for model in models if model not in outcomes and model not in broken)
+    if broken:
+        # A worker died (e.g. out of memory, or an unguarded __main__ script);
+        # load those models in this process instead of dropping them.
+        LOG.warning(
+            "NMME init %02d: worker pool failed; loading %d model(s) sequentially: %s",
+            init_month, len(broken), ", ".join(broken),
+        )
+        for model in broken:
+            try:
+                outcomes[model] = (_prepare_nmme_model(model, init_month, settings, args, destination_grid), None)
+            except Exception as error:
+                outcomes[model] = (None, error)
+    for model in models:
+        result, error = outcomes[model]
+        yield model, result, error
+
 def model_field_dataset(
     source: str,
     init_month: int,
@@ -2137,78 +2312,10 @@ def model_field_dataset(
             for model in getattr(args, "nmme_models", [])
             if str(model).strip()
         ]
-        for model_number, model in enumerate(models, start=1):
-            LOG.info(
-                "NMME init %02d: loading model %d/%d: %s",
-                init_month,
-                model_number,
-                len(models),
-                model,
-            )
-            model_args = copy.copy(args)
-            model_args.nmme_models = [model]
-            processed = None
-            try:
-                processed = nmme_field_dataset(init_month, settings, model_args)
-                processed = mask_all_zero_fields(processed, field, label=f"NMME {model} init {init_month:02d}")
-                if settings["frequency"] == "seasonal":
-                    processed_for_field = cal.mon_to_seas_dask(processed)
-                else:
-                    processed_for_field = processed
-                selected = select_field(processed_for_field, field)
-                processed_for_field, selected = drop_empty_leads(
-                    processed_for_field,
-                    selected,
-                )
-                data = convert_units(selected, field).rename(field)
-                source_dataset = data.to_dataset()
-                regridder = regrid.make_regridder(
-                    source_dataset,
-                    destination_grid,
-                    method=args.regrid_method,
-                    periodic=not args.no_periodic,
-                )
-                model_regridded = regridder(source_dataset)[field]
-                model_regridded.attrs.update(data.attrs)
-                model_regridded = common_year_subset(
-                    model_regridded,
-                    years,
-                ).astype("float32")
-                LOG.info(
-                    "NMME init %02d: materializing %s on the target grid",
-                    init_month,
-                    model,
-                )
-                model_regridded = model_regridded.compute().chunk(
-                    {
-                        "Y": min(5, model_regridded.sizes.get("Y", 1)),
-                        "L": -1,
-                        "M": 1,
-                        "lat": min(36, model_regridded.sizes.get("lat", 1)),
-                        "lon": min(72, model_regridded.sizes.get("lon", 1)),
-                    }
-                )
-                model_time = common_year_subset(
-                    processed_for_field["time"],
-                    years,
-                ).load()
-                # Target dates depend only on start year and lead; merge them so
-                # years or leads that only some models have keep their dates.
-                valid_time = (
-                    model_time if valid_time is None else valid_time.combine_first(model_time)
-                )
-                model_anomaly, model_climatology = stats.remove_drift(
-                    model_regridded,
-                    model_time,
-                    args.clim_start,
-                    args.clim_end,
-                )
-                model_fields.append(model_regridded)
-                model_anomalies.append(model_anomaly)
-                model_climatologies.append(
-                    model_climatology.expand_dims(model=[model])
-                )
-            except Exception as error:
+        for model, result, error in _load_nmme_models(
+            models, init_month, settings, args, destination_grid
+        ):
+            if error is not None:
                 model_failures.append(f"{model}: {error}")
                 LOG.warning(
                     "NMME init %02d: skipping %s after processing failure: %s",
@@ -2216,9 +2323,19 @@ def model_field_dataset(
                     model,
                     error,
                 )
-            finally:
-                if processed is not None:
-                    processed.close()
+                continue
+            model_regridded, model_time, model_anomaly, model_climatology = result
+            model_regridded = model_regridded.chunk(_nmme_field_chunks(model_regridded))
+            # Target dates depend only on start year and lead; merge them so
+            # years or leads that only some models have keep their dates.
+            valid_time = (
+                model_time if valid_time is None else valid_time.combine_first(model_time)
+            )
+            model_fields.append(model_regridded)
+            model_anomalies.append(model_anomaly)
+            model_climatologies.append(
+                model_climatology.expand_dims(model=[model])
+            )
 
         if not model_fields or valid_time is None:
             raise ValueError(
