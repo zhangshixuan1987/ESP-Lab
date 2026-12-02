@@ -324,6 +324,8 @@ def test_mode_group_notebooks_accept_only_their_modes(group, modes, other):
     assert f"mode_group = {modes!r}" in source_5a
     assert f"use 5a_{other}_mov_analysis.ipynb" in source_5a
     assert f"MOV_MODES = {modes!r}" in source_5b
-    assert ("station" in source_5a.split("mode_observation_years")[0]) == (group == "atm")  # NAO station index
+    # NAO station / AMO box index: both group notebooks take the method from ALTERNATE_INDICES.
+    assert 'alternate_index = ALTERNATE_INDICES.get(selected_mode)' in source_5a
+    assert '"nao_station"' not in source_5a and '"amo_box"' not in source_5a
     assert not (root / "4a_mov_analysis.ipynb").exists() and not (root / "4b_mov_telecon.ipynb").exists()
     assert not list(root.glob("4[ab]_*_mov_*.ipynb")) and not list(root.glob("5[abc]_eli_*.ipynb"))  # renumbered

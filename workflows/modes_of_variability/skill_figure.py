@@ -33,9 +33,9 @@ def _values(ds, name: str, size: int) -> np.ndarray:
     return np.pad(values, (0, max(0, size - values.size)), constant_values=np.nan)[:size]
 
 
-def _monthly_ylim(ylim, datasets, metric, size):
-    """Widen the seasonal axis range to fit monthly skill (lead 1 is often
-    beyond it), on the same 0.1 grid; ACC never above 1."""
+def _fit_ylim(ylim, datasets, metric, size):
+    """Widen the configured axis range so no skill value is clipped (monthly
+    lead 1 is often beyond it), on the same 0.1 grid; ACC never above 1."""
     values = np.concatenate([
         _values(ds, name, size) for ds in datasets
         for name in (metric, f"{metric}_min", f"{metric}_max") if name in ds
@@ -114,8 +114,8 @@ def plot_mode_skill_figure(
 
             sources = [(model, row["scores"][model]) for model in models if model in row["scores"]]
             base_ylim = ylim  # the mode's configured range decides the reference line
-            if monthly and ylim is not None:
-                ylim = _monthly_ylim(ylim, [row["scores"][model] for model, _ in sources]
+            if ylim is not None:
+                ylim = _fit_ylim(ylim, [row["scores"][model] for model, _ in sources]
                                      + ([nmme] if nmme is not None else []), metric, npos)
             if nmme is not None:
                 any_nmme = True

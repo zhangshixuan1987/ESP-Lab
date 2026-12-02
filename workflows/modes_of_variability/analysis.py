@@ -159,6 +159,29 @@ class StationNaoDefinition:
     north_lat: float = 64.1466
 
 
+@dataclass(frozen=True)
+class AmvBoxDefinition:
+    """Area-mean AMV index (DCPP / IPCC AR5; Trenberth and Shea 2006).
+
+    SST anomaly averaged over the North Atlantic box minus the 60S-60N mean,
+    which removes the globally uniform (largely forced) warming.
+    """
+    lat_south: float = 0.0
+    lat_north: float = 60.0
+    lon_west: float = -80.0
+    lon_east: float = 0.0
+    background_lat_south: float = -60.0
+    background_lat_north: float = 60.0
+
+
+# Index computed next to the projected EOF for some modes: skill method key,
+# product variable and row title in the skill figure.
+ALTERNATE_INDICES = {
+    "NAO": {"method": "station", "variable": "nao_station", "title": "Station-based"},
+    "AMO": {"method": "box", "variable": "amo_box", "title": "Box-average"},
+}
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--outdir", required=True)
@@ -1966,6 +1989,46 @@ def station_nao_obs(data: xr.DataArray, definition: StationNaoDefinition) -> xr.
         south.groupby("time.month") / south.groupby("time.month").std("time")
         - north.groupby("time.month") / north.groupby("time.month").std("time")
     ).rename("nao_station")
+
+
+def amv_box_index(
+    anomalies: xr.DataArray,
+    ocean_mask: xr.DataArray,
+    definition: AmvBoxDefinition = AmvBoxDefinition(),
+) -> xr.DataArray:
+    """North Atlantic box mean minus the near-global mean SST anomaly (K).
+
+    Means are cos(latitude)-weighted over ``ocean_mask`` cells; the same mask
+    (from the observed reference) is used for observations and every model, so
+    land values in a model's TS-based SST never enter.
+    """
+    mask = align_spatial_mask(ocean_mask, anomalies, mask_name="amv_ocean_mask")
+    data = anomalies.where(mask)
+    weights = np.cos(np.deg2rad(data.lat)).clip(min=0.0)
+    lon360 = data.lon % 360
+    west = definition.lon_west % 360
+    east = definition.lon_east % 360 or 360.0
+    box = ((data.lat >= definition.lat_south) & (data.lat <= definition.lat_north)
+           & (lon360 >= west) & (lon360 <= east))
+    background = ((data.lat >= definition.background_lat_south)
+                  & (data.lat <= definition.background_lat_north))
+
+    def area_mean(region):
+        return data.where(region).weighted(weights).mean(("lat", "lon"), skipna=True)
+
+    index = (area_mean(box) - area_mean(background)).rename("amo_box")
+    index.attrs.update(
+        long_name="AMV index: North Atlantic box mean minus 60S-60N mean SST anomaly",
+        units="K",
+        definition=(
+            f"SST anomaly averaged over {definition.lat_south:g}-{definition.lat_north:g}N, "
+            f"{abs(definition.lon_west):g}W-{abs(definition.lon_east):g}W minus the "
+            f"{abs(definition.background_lat_south):g}S-{definition.background_lat_north:g}N mean "
+            "(DCPP / IPCC AR5; Trenberth and Shea 2006); cos(lat)-weighted over the "
+            "observed-reference ocean mask"
+        ),
+    )
+    return index
 
 
 # File prefix (and source folder) for each non-E3SM model source; E3SM cases use

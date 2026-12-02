@@ -132,3 +132,30 @@ def test_complete_setup_preserves_public_notebook_sections():
     for model, style in pc["model_styles"].items():
         assert style["color"] == skill["model_colors"][model]
     assert figure_config.metric_specs("PNA")[1][2] == (0.6, 1.3)
+
+
+def test_amv_box_index_is_box_minus_near_global_mean():
+    import numpy as np
+    import xarray as xr
+    from workflows.modes_of_variability.analysis import ALTERNATE_INDICES, amv_box_index
+
+    lat = np.arange(-90.0, 90.1, 5.0)
+    lon = np.arange(0.0, 360.0, 5.0)
+    field = xr.DataArray(np.zeros((2, lat.size, lon.size)), dims=("time", "lat", "lon"),
+                         coords={"time": [0, 1], "lat": lat, "lon": lon})
+    in_box = (field.lat >= 0) & (field.lat <= 60) & (field.lon >= 280)
+    field = field + 1.0                          # uniform warming: removed by the 60S-60N mean
+    field = field.where(~in_box.broadcast_like(field), field + 0.5)
+    mask = xr.ones_like(field.isel(time=0), dtype=bool)
+    index = amv_box_index(field, mask)
+    box_fraction = float(np.cos(np.deg2rad(field.lat)).where(in_box & (abs(field.lat) <= 60)).sum()
+                         / np.cos(np.deg2rad(field.lat)).where((abs(field.lat) <= 60) & (field.lon >= 0)).sum())
+    np.testing.assert_allclose(index.values, 0.5 * (1 - box_fraction), rtol=1e-6)
+    assert index.attrs["units"] == "K"
+    # Land (masked) cells never enter: a huge value on masked cells changes nothing.
+    land = (field.lat == 30) & (field.lon == 300)
+    masked = field.where(~land.broadcast_like(field), 1e6)
+    np.testing.assert_allclose(amv_box_index(masked, mask & ~land).values,
+                               amv_box_index(field, mask & ~land).values)
+    assert ALTERNATE_INDICES["AMO"]["variable"] == "amo_box"
+    assert ALTERNATE_INDICES["NAO"] == {"method": "station", "variable": "nao_station", "title": "Station-based"}
