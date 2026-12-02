@@ -78,7 +78,7 @@ REGIONS: dict[str, dict[str, object]] = {
 FIGURE_SETTINGS = {
     "font_size": 12, "line_width": 1.6, "marker_size": 5.0, "fig_width": 13.0,
     "row_height": 2.5, "top_inches": 0.45, "bottom_inches": 0.55, "legend_inches": 0.3,
-    "acc_ylim": (-0.2, 1.0), "acc_reference": 0.5, "nrmse_reference": 1.0,
+    "acc_ylim": (-0.2, 1.0), "acc_reference": 0.0, "nrmse_reference": 1.0,
     "max_seasonal_lead": 21, "monthly_label": "ALL init average (monthly)",
     "init_labels": {2: "FEB init", 5: "MAY init", 8: "AUG init", 11: "NOV init"},
 }

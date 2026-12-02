@@ -113,7 +113,6 @@ def plot_mode_skill_figure(
                 ax.set_title(headers[metric], loc="center", fontsize=title_fontz)
 
             sources = [(model, row["scores"][model]) for model in models if model in row["scores"]]
-            base_ylim = ylim  # the mode's configured range decides the reference line
             if ylim is not None:
                 ylim = _fit_ylim(ylim, [row["scores"][model] for model, _ in sources]
                                      + ([nmme] if nmme is not None else []), metric, npos)
@@ -141,10 +140,8 @@ def plot_mode_skill_figure(
                     ax.plot(position, values, **line, marker=marker, markersize=marker_size,
                             label=label, zorder=3)
 
-            reference = references[metric]
-            if metric == "corr" and base_ylim is not None and base_ylim[1] <= reference:
-                reference = 0.0  # e.g. NAO/EA/SCA: the 0.5 line would sit on the top edge
-            ax.axhline(reference, color=settings["reference_color"],
+            # ACC 0 and nRMSE 1: no skill relative to climatology.
+            ax.axhline(references[metric], color=settings["reference_color"],
                        linewidth=settings["reference_line_width"])
             if monthly:
                 ax.set_xticks(np.arange(1, position.max() + 1, 2))

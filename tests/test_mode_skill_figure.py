@@ -70,11 +70,12 @@ def test_mode_skill_figure_matches_eli_layout():
         "black", "tab:blue", "tab:orange", "tab:red")
 
 
-def test_acc_reference_falls_back_to_zero_when_off_axis():
+def test_acc_reference_is_zero_for_every_mode():
+    # ACC 0 / nRMSE 1 mark no skill relative to climatology; significance is the filled markers.
     rows = [{"label": "MAY init", "scores": {m: _scores() for m in MODELS},
              "target_months": [7, 10, 1, 4, 7, 10, 1]}]
     settings = figure_config.build_figure_setup("NAO")["skill"]
-    for mode, expected in (("NAO", 0.0), ("PSA1", 0.5)):
+    for mode, expected in (("NAO", 0.0), ("PSA1", 0.0), ("PDO", 0.0)):
         fig = plot_mode_skill_figure(
             rows, models=MODELS, display_names=NAMES, metric_specs=figure_config.metric_specs(mode),
             settings=settings, title="t",
@@ -94,7 +95,7 @@ def test_monthly_row_uses_the_same_acc_reference_as_seasonal_rows():
     )
     seasonal_acc, monthly_acc = fig.axes[0], fig.axes[2]
     refs = [[line.get_ydata()[0] for line in ax.lines if len(line.get_xdata()) == 2] for ax in (seasonal_acc, monthly_acc)]
-    assert refs == [[0.0], [0.0]]   # NAO: 0 in every ACC panel, even though the monthly axis widens to 0.6
+    assert refs == [[0.0], [0.0]]   # 0 in every ACC panel, seasonal and monthly
 
 
 def test_monthly_rows_can_close_each_method_block():
