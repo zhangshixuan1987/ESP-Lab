@@ -350,11 +350,20 @@ def test_ocean_notebooks_score_the_global_ocean(name):
     assert "field = 'SST'" in source and "REALM = 'ocn'" in source and "DOMAIN = 'global_ocean'" in source
     assert "'include': field in SMYLE_FIELDS" in source and "SMYLE_FIELDS = {'SST'}" in source
     assert "model_transform='mpas_ohc_to_jm2'" in source and "smyle_variable='TS'" in source
+    assert "smyle_transform='ts_to_sst_freezing'" in source
     assert "'common_valid_cells': True" in source
     line = next(l for l in source.splitlines() if l.startswith('MEAN_LABEL ='))
     assert line == "MEAN_LABEL = 'global-ocean-mean'"
 
 
 def test_model_transform_names_resolve():
-    assert set(archive.MODEL_TRANSFORMS) == {'mpas_ohc_to_jm2'}
+    assert set(archive.MODEL_TRANSFORMS) == {'mpas_ohc_to_jm2', 'ts_to_sst_freezing'}
     assert all(callable(fn) for fn in archive.MODEL_TRANSFORMS.values())
+
+
+
+def test_ts_to_sst_caps_ice_surface_temperatures_at_freezing():
+    ts = xr.DataArray([230.0, 271.0, 271.35, 290.0, np.nan])
+    sst = archive.MODEL_TRANSFORMS['ts_to_sst_freezing'](ts)
+    np.testing.assert_allclose(sst.values[:4], [271.35, 271.35, 271.35, 290.0])
+    assert np.isnan(sst.values[4])

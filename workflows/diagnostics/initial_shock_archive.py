@@ -46,7 +46,7 @@ def archive_code_identity():
         e3sm_access.get_monthly_data,
         smyle_access.build_init_tags, smyle_access.benchmark_path, smyle_access.load_benchmark,
         obs_access.find_obs_file, obs_access.get_monthly_data,
-        obs_access.get_monthly_data_from_pattern, domain_area, _mpas_ohc_to_jm2,
+        obs_access.get_monthly_data_from_pattern, domain_area, _mpas_ohc_to_jm2, _ts_to_sst_freezing,
     ])}
 
 
@@ -55,11 +55,20 @@ def _mpas_ohc_to_jm2(data):
     return convert_mpas_ohc_to_jm2(data)
 
 
+def _ts_to_sst_freezing(data):
+    """Surface temperature (K) as an SST stand-in: over sea ice TS is the ice
+    surface temperature (down to -40 C), while SST references such as HadISST2
+    hold sea-ice-covered ocean at -1.8 C; cap TS there the same way."""
+    return data.where(data.isnull() | (data >= 271.35), 271.35)
+
+
 # Named model-field conversions applied on the archive grid before regridding
 # (named so the variable settings stay plain data for the cache identity).
 MODEL_TRANSFORMS = {
     # MPAS-O stores cell-integrated heat content (J, kelvin); convert to J m-2.
     'mpas_ohc_to_jm2': _mpas_ohc_to_jm2,
+    # CESM-SMYLE TS standing in for SST.
+    'ts_to_sst_freezing': _ts_to_sst_freezing,
 }
 
 
@@ -295,6 +304,9 @@ def compute_archive_plan(plan, settings, variable):
                     model_ds = opened.sel(Y=tags)
                     name = variable['smyle_variable']
                     scale, offset = variable['smyle_scale'], variable['smyle_offset']
+                    if variable.get('smyle_transform'):
+                        transform = MODEL_TRANSFORMS[variable['smyle_transform']]
+                        model_ds = model_ds.assign({name: transform(model_ds[name])})
                 obs_window = dict(chunks=settings['obs']['chunks'], start_year=str(task['years'][0]),
                                   end_year=str(task['years'][-1] + (settings['run']['nlead'] + 11)//12 + 1))
                 if variable.get('obs_path_pattern'):

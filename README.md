@@ -81,8 +81,10 @@ Fields without a CESM-SMYLE benchmark (ocean `SSS` and `OHC700`, and all land fi
 | [`5c_eli_telecon.ipynb`](jupyter/5c_eli_telecon.ipynb) | Teleconnections | ELI precipitation and temperature teleconnections |
 | [`6a_atm_shock_ts.ipynb`](jupyter/6a_atm_shock_ts.ipynb) | Initialization Shock | Atmosphere: lead-year drift and initialization shock of global-mean TS, TREFHT, PRECT, PSL (E3SM, CESM-SMYLE) |
 | [`6a_ice_shock_ts.ipynb`](jupyter/6a_ice_shock_ts.ipynb) | Initialization Shock | Sea ice: lead-year drift and initialization shock of Arctic and Antarctic sea-ice area (E3SM) |
+| [`6a_ocn_shock_ts.ipynb`](jupyter/6a_ocn_shock_ts.ipynb) | Initialization Shock | Ocean: lead-year drift and initialization shock of global-ocean SST, SSS and OHC700 (E3SM; CESM-SMYLE for SST) |
 | [`6b_atm_shock_index.ipynb`](jupyter/6b_atm_shock_index.ipynb) | Shock Indices | Atmosphere: monthly standardized RMSE/MAE by lead month |
 | [`6b_ice_shock_index.ipynb`](jupyter/6b_ice_shock_index.ipynb) | Shock Indices | Sea ice: monthly standardized RMSE/MAE of Arctic and Antarctic sea-ice area by lead month |
+| [`6b_ocn_shock_index.ipynb`](jupyter/6b_ocn_shock_index.ipynb) | Shock Indices | Ocean: monthly standardized RMSE/MAE of global-ocean SST, SSS and OHC700 by lead month |
 | [`7a_tc_method_analysis.ipynb`](jupyter/7a_tc_method_analysis.ipynb) | Tropical Cyclones | TempestExtremes tracking method and parameter comparison |
 | [`7b_tc_leadtime_analysis.ipynb`](jupyter/7b_tc_leadtime_analysis.ipynb) | Tropical Cyclones | TC lead-time density, IBTrACS comparison, and ENSO regression |
 | [`8_run_viewer_webpage.ipynb`](jupyter/8_run_viewer_webpage.ipynb) | Gallery Webpage | Interactive HTML diagnostics viewer generator |
