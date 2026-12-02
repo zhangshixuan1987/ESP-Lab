@@ -285,6 +285,9 @@ def _infer_workflow_group(filename: str, metric: str, mode: str) -> str:
 
 
 
+NMME_COMPARISON_STEM = re.compile(r"_nmme\d{4}_\d{4}")
+
+
 def _lead_rmse_button(stem: str) -> tuple[str, int] | None:
     """Return the Lead-time RMSE button label and display rank for a figure stem."""
     stem_lower = stem.lower()
@@ -311,6 +314,9 @@ def _infer_shortname_and_type(
 
     shortname = mode or "General"
     btn_type = "Diagnostic"
+    # "<stem>_nmme1982_2010" re-scores a skill figure over the NMME start
+    # years; it needs its own button or it replaces the main skill figure.
+    nmme_comparison = bool(NMME_COMPARISON_STEM.search(stem_lower))
 
     if group == "REGIONAL_SKILL":
         match = re.search(r"regional_acc_(?:nrmse_)?(atm|land|lnd|ocn|ice)_([^_]+)_(.+)$", stem_lower)
@@ -387,7 +393,9 @@ def _infer_shortname_and_type(
             if key in stem_lower:
                 shortname = name
                 break
-        if "acc_skill" in stem_lower or "skill" in stem_lower:
+        if nmme_comparison:
+            btn_type = "ACC Skill vs NMME"
+        elif "acc_skill" in stem_lower or "skill" in stem_lower:
             btn_type = "ACC Skill"
         elif "time_series" in stem_lower:
             btn_type = "Time Series"
@@ -409,6 +417,8 @@ def _infer_shortname_and_type(
             btn_type = "Telecon Nov"
         elif "pc_time_series" in stem_lower:
             btn_type = "PC Time Series"
+        elif nmme_comparison:
+            btn_type = "Skill vs NMME"
         elif "skill" in stem_lower:
             btn_type = "Skill vs Lead"
         else:
@@ -416,7 +426,9 @@ def _infer_shortname_and_type(
 
     elif group == "ELI":
         shortname = "ELI Diagnostics"
-        if "acc_nrmse_skill" in stem_lower:
+        if nmme_comparison:
+            btn_type = "ACC / nRMSE vs NMME"
+        elif "acc_nrmse_skill" in stem_lower:
             btn_type = "ACC / nRMSE Skill"
         elif "time_series" in stem_lower:
             btn_type = "Time Series"
@@ -2662,6 +2674,8 @@ def _build_html_template(manifest: dict) -> str:
             let shortname = fig.mode || "General";
             let btnType = "Diagnostic";
             let btnRank;
+            // "<stem>_nmme1982_2010" is the NMME-years companion of a skill figure.
+            const nmmeComparison = /_nmme\d{4}_\d{4}/.test(stemLower);
 
             if (group === "REGIONAL_SKILL") {
                 const match = stemLower.match(/regional_acc_(?:nrmse_)?(atm|land|lnd|ocn|ice)_([^_]+)_(.+)$/);
@@ -2713,7 +2727,8 @@ def _build_html_template(manifest: dict) -> str:
                 for (const [k, n] of indices) {
                     if (stemLower.includes(k)) { shortname = n; break; }
                 }
-                if (stemLower.includes("acc_skill") || stemLower.includes("skill")) btnType = "ACC Skill";
+                if (nmmeComparison) btnType = "ACC Skill vs NMME";
+                else if (stemLower.includes("acc_skill") || stemLower.includes("skill")) btnType = "ACC Skill";
                 else if (stemLower.includes("time_series")) btnType = "Time Series";
                 else btnType = "Index Skill";
             } else if (group === "MOV") {
@@ -2726,11 +2741,13 @@ def _build_html_template(manifest: dict) -> str:
                 else if (stemLower.includes("teleconnection_patterns_init05")) btnType = "Telecon May";
                 else if (stemLower.includes("teleconnection_patterns_init11")) btnType = "Telecon Nov";
                 else if (stemLower.includes("pc_time_series")) btnType = "PC Time Series";
+                else if (nmmeComparison) btnType = "Skill vs NMME";
                 else if (stemLower.includes("skill")) btnType = "Skill vs Lead";
                 else btnType = "Pattern";
             } else if (group === "ELI") {
                 shortname = "ELI Diagnostics";
-                if (stemLower.includes("acc_nrmse_skill")) btnType = "ACC / nRMSE Skill";
+                if (nmmeComparison) btnType = "ACC / nRMSE vs NMME";
+                else if (stemLower.includes("acc_nrmse_skill")) btnType = "ACC / nRMSE Skill";
                 else if (stemLower.includes("time_series")) btnType = "Time Series";
                 else if (stemLower.includes("drift_climatology")) btnType = "Leadtime Climatology";
                 else if (stemLower.includes("lead_time_benchmark")) btnType = "NMME Benchmark";

@@ -6,6 +6,7 @@ from esp_lab.diagnostics.web import (
     discover_workflow_figures,
     generate_diagnostics_webpage,
     _infer_shortname_and_type,
+    annotate_figure_entry,
 )
 
 
@@ -395,3 +396,20 @@ def test_regional_rows_list_only_their_own_regions():
     source = (Path(__file__).resolve().parents[1] / "esp_lab" / "diagnostics" / "web.py").read_text()
     assert 'const ownButtonsOnly = grp === "REGIONAL_SKILL";' in source
     assert "if (!fig && ownButtonsOnly) return;" in source
+
+
+def test_nmme_comparison_figures_get_their_own_button():
+    # The NMME-years companion must not share (and overwrite) the main skill button.
+    cases = [
+        ("MOV", "fig_mov_amo_skill.png", "Skill vs Lead"),
+        ("MOV", "fig_mov_amo_skill_nmme1982_2010.png", "Skill vs NMME"),
+        ("SST_INDEX", "fig_sst_index_nino3_4_acc_skill.png", "ACC Skill"),
+        ("SST_INDEX", "fig_sst_index_nino3_4_acc_skill_nmme1982_2010.png", "ACC Skill vs NMME"),
+        ("ELI", "fig_eli_multimodel_acc_nrmse_skill.png", "ACC / nRMSE Skill"),
+        ("ELI", "fig_eli_multimodel_acc_nrmse_skill_nmme1982_2010.png", "ACC / nRMSE vs NMME"),
+    ]
+    for group, name, expected in cases:
+        assert _infer_shortname_and_type(name, group)[1] == expected, name
+    entries = [annotate_figure_entry({"file": name}) for _, name, _ in cases]
+    for (_, name, expected), entry in zip(cases, entries):
+        assert entry["btn_type"] == expected, name
