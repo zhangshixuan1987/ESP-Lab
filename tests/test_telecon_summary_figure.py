@@ -65,3 +65,17 @@ def test_telecon_notebooks_use_the_shared_figures():
         assert "telecon_figures.plot_fidelity_summary(" in source, name
         assert "telecon_figures.plot_taylor_diagram(" in source, name
         assert "METHOD_STYLES" not in source, name
+
+
+def test_lead_labels_do_not_overlap_when_points_cluster():
+    import numpy as np
+
+    from workflows.diagnostics.telecon_summary_figure import _repel_label_offsets
+
+    # Six markers within 3 points of each other, two of them identical.
+    points = np.array([[100, 100], [100, 100], [102, 101], [101, 103], [103, 102], [99, 102]], float)
+    labels = points + _repel_label_offsets(points)
+    gaps = [np.hypot(*(labels[i] - labels[j])) for i in range(6) for j in range(i + 1, 6)]
+    assert min(gaps) > 7.0                                  # no two numbers on top of each other
+    assert np.hypot(*(labels - points).T).max() < 40.0      # each stays near its marker
+    assert np.array_equal(_repel_label_offsets(points), _repel_label_offsets(points))  # deterministic

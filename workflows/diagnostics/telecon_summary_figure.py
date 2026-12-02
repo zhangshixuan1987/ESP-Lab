@@ -133,6 +133,75 @@ def _taylor_extent(correlations: np.ndarray, ratios: np.ndarray) -> tuple[float,
     return theta_max, r_max, np.array(sorted(set(ticks)))
 
 
+def _repel_label_offsets(
+    points: np.ndarray,
+    *,
+    start: float = 8.0,
+    label_gap: float = 10.0,
+    marker_gap: float = 7.5,
+    iterations: int = 300,
+) -> np.ndarray:
+    """Offsets (in points) that keep lead-season labels apart.
+
+    ``points`` are marker positions in points. Each label starts up-right of
+    its marker and is pushed away from other labels (closer than
+    ``label_gap``) and from every marker (closer than ``marker_gap``), while a
+    weak spring keeps it near its own marker. Markers never move.
+    """
+    points = np.asarray(points, dtype=float).reshape(-1, 2)
+    n = len(points)
+    if n == 0:
+        return points.copy()
+    labels = points + start / np.sqrt(2.0)
+    rng = np.random.default_rng(0)  # deterministic tie-breaking for identical points
+    for _ in range(iterations):
+        force = np.zeros_like(labels)
+        for i in range(n):
+            delta = labels[i] - labels
+            dist = np.hypot(delta[:, 0], delta[:, 1])
+            close = (dist < label_gap) & (np.arange(n) != i)
+            if close.any():
+                d = np.where(dist[close, None] > 1e-6, delta[close], rng.normal(size=(close.sum(), 2)))
+                norm = np.hypot(d[:, 0], d[:, 1])[:, None]
+                force[i] += ((label_gap - dist[close])[:, None] * d / norm).sum(axis=0) * 0.5
+            delta = labels[i] - points
+            dist = np.hypot(delta[:, 0], delta[:, 1])
+            close = dist < marker_gap
+            if close.any():
+                d = np.where(dist[close, None] > 1e-6, delta[close], np.array([[1.0, 1.0]]))
+                norm = np.hypot(d[:, 0], d[:, 1])[:, None]
+                force[i] += ((marker_gap - dist[close])[:, None] * d / norm).sum(axis=0) * 0.5
+            spring = labels[i] - points[i]
+            length = np.hypot(*spring)
+            if length > start:
+                force[i] -= spring / length * (length - start) * 0.1
+        labels += np.clip(force, -2.0, 2.0)
+        if not np.abs(force).max() > 0.05:
+            break
+    return labels - points
+
+
+def _draw_lead_labels(ax, fig, entries) -> None:
+    """Number each Taylor point by lead season without overlapping labels.
+
+    ``entries``: (theta, radius, text, colour) for every point in the panel.
+    """
+    if not entries:
+        return
+    scale = 72.0 / fig.dpi
+    display = ax.transData.transform([(th, r) for th, r, _, _ in entries])
+    offsets = _repel_label_offsets(display * scale)
+    for (th, r, text, colour), (dx, dy) in zip(entries, offsets):
+        far = np.hypot(dx, dy) > 11.5
+        ax.annotate(
+            text, xy=(th, r), xytext=(dx, dy), textcoords="offset points",
+            ha="center", va="center", fontsize=STYLE["font_size"] * 0.62,
+            fontweight="bold", color=colour, zorder=7, annotation_clip=False,
+            arrowprops=dict(arrowstyle="-", color=colour, linewidth=0.5, alpha=0.7,
+                            shrinkA=0, shrinkB=3) if far else None,
+        )
+
+
 def plot_taylor_diagram(
     metrics_ds: xr.Dataset,
     *,
@@ -165,6 +234,8 @@ def plot_taylor_diagram(
     ncol = len(init_months)
     panel_width = 5.6 if theta_max <= 90 else 6.3
     fig = plt.figure(figsize=(panel_width * ncol, 6.9))
+    # Final layout first, so label offsets are computed on the final axes.
+    fig.subplots_adjust(left=0.04, right=0.98, top=0.8, bottom=0.19, wspace=0.12)
     thetas = np.radians(np.linspace(0, theta_max, 200))
 
     for col, init_month in enumerate(init_months):
@@ -189,6 +260,7 @@ def plot_taylor_diagram(
         ax.plot(0, 1.0, marker="*", markersize=15, color="gold", markeredgecolor="black",
                 markeredgewidth=0.9, linestyle="none", zorder=6, clip_on=False, label="Observed")
 
+        lead_labels = []
         for system in systems:
             label = display_names.get(system, system)
             style = system_style(label)
@@ -200,12 +272,14 @@ def plot_taylor_diagram(
             theta = np.arccos(np.clip(corr[valid], -1, 1))
             ax.plot(theta, ratio[valid], color=style["color"], linestyle=style["linestyle"],
                     linewidth=1.0, alpha=0.45, zorder=4)
-            ax.plot(theta, ratio[valid], color=style["color"], marker="o", markersize=13,
-                    markeredgecolor="white", markeredgewidth=0.8, linestyle="none", zorder=5,
+            ax.plot(theta, ratio[valid], color=style["color"], marker="o", markersize=7,
+                    markeredgecolor="white", markeredgewidth=0.7, linestyle="none", zorder=5,
                     label=label)
-            for number, (th, r) in zip(np.flatnonzero(valid) + 1, zip(theta, ratio[valid])):
-                ax.text(th, r, str(number), color="white", fontsize=fontz * 0.62,
-                        fontweight="bold", ha="center", va="center", zorder=6)
+            lead_labels += [
+                (th, r, str(number), style["color"])
+                for number, th, r in zip(np.flatnonzero(valid) + 1, theta, ratio[valid])
+            ]
+        _draw_lead_labels(ax, fig, lead_labels)
 
         ax.set_title(f"({chr(ord('a') + col)}) {MONTH_NAMES[int(init_month) - 1]} init",
                      loc="left", fontsize=fontz, pad=26)
@@ -229,7 +303,6 @@ def plot_taylor_diagram(
     fig.text(0.5, 0.045, "Numbers: lead season (1 = first 3-month season after the start)",
              ha="center", fontsize=fontz * 0.75, color="0.35")
     fig.suptitle(title, fontsize=fontz * 1.15, fontweight="bold")
-    fig.subplots_adjust(left=0.04, right=0.98, top=0.8, bottom=0.19, wspace=0.12)
     return fig
 
 
