@@ -174,6 +174,8 @@ def configuration_signature(
         signature["regression_confidence"] = getattr(args, "regression_confidence", 0.95)
         if wants_amv_box(source, settings):
             signature["amv_box_definition"] = asdict(modes_analysis.AmvBoxDefinition())
+        if source == "nmme" and str(settings["mode"]) == "NAO":
+            signature["station_nao_scaling"] = modes_analysis.STATION_NAO_MULTIMODEL_SCALING
         signature["eof_bootstrap"] = {
             "iterations": args.eof_bootstrap_iterations,
             "seed": args.eof_bootstrap_seed,
@@ -305,8 +307,8 @@ def add_skill_lead_subset(dataset: xr.Dataset, mode: str) -> xr.Dataset:
     return result
 
 
-# AMV box index sources: NMME products are scored with the projected EOF only.
-AMV_BOX_SOURCES = ("obs", "e3sm", "smyle")
+# AMV box index sources (every system, so NMME is compared on both indices).
+AMV_BOX_SOURCES = ("obs", "e3sm", "smyle", "nmme")
 _AMV_OCEAN_MASKS: dict[tuple[str, float], xr.DataArray] = {}
 
 

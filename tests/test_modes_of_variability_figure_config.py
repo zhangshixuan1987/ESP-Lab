@@ -189,3 +189,51 @@ def test_seasonal_skill_index_scores_three_month_means_for_monthly_products():
     np.testing.assert_allclose(seasonal_reference_index(ref).values[1:-1], np.arange(1.0, 11.0))
     ref.attrs["frequency"] = "seasonal"
     np.testing.assert_array_equal(seasonal_reference_index(ref).values, np.arange(12.0))
+
+
+def test_station_nao_scales_each_nmme_model_by_its_own_spread():
+    import xarray as xr
+    from workflows.modes_of_variability.analysis import StationNaoDefinition, station_nao_model
+
+    definition = StationNaoDefinition()
+    rng = np.random.default_rng(0)
+    lat, lon = np.array([35.0, 40.0, 60.0, 65.0]), np.array([335.0, 340.0, 350.0, 355.0])
+
+    def field(labels, scales):
+        data = rng.standard_normal((30, 2, len(labels), lat.size, lon.size)) * np.asarray(scales)[None, None, :, None, None]
+        return xr.DataArray(data, dims=("Y", "L", "M", "lat", "lon"),
+                            coords={"Y": np.arange(30), "L": [1, 2], "M": labels, "lat": lat, "lon": lon})
+
+    # NMME: a model with 10x the variance must not dominate the pooled scale.
+    labels = ["A:M1", "A:M2", "B:M1", "B:M2"]
+    index = station_nao_model(field(labels, [1, 1, 10, 10]), definition)
+    spread = {model: float(index.sel(M=[m for m in labels if m.startswith(model)]).std(("Y", "M")).mean())
+              for model in "AB"}
+    np.testing.assert_allclose(spread["A"], spread["B"], rtol=0.15)
+    # Single-model products (E3SM/SMYLE "EN00" labels) keep the pooled scale.
+    data = field(["EN00", "EN01"], [1, 1])
+    south = data.sel(lon=definition.south_lon % 360, lat=definition.south_lat, method="nearest")
+    north = data.sel(lon=definition.north_lon % 360, lat=definition.north_lat, method="nearest")
+    expected = south / south.std(("Y", "M")) - north / north.std(("Y", "M"))
+    np.testing.assert_allclose(station_nao_model(data, definition).values, expected.values)
+
+
+def test_nmme_amo_and_nao_index_signatures_cover_the_second_index():
+    import argparse
+    from scripts import run_process_modes_of_variability as processor
+
+    assert processor.wants_amv_box("nmme", {"mode": "AMO"})
+    assert not processor.wants_amv_box("nmme", {"mode": "PDO"})
+    args = argparse.Namespace(
+        clim_start=1981, clim_end=2010, target_dlat=5, target_dlon=5, regrid_method="conservative",
+        no_periodic=False, start_year=1980, end_year=2018, monthly_nlead=24, nmme_root=".",
+        nmme_models=["A"], nmme_field="auto", nmme_sst_land_mask=True, nmme_fixed_dir=".",
+        eof_scaling=True, remove_domain_mean=False, eof_bootstrap_iterations=0,
+        eof_bootstrap_seed=0, eof_bootstrap_confidence=0.9, obs_start_year=1950, obs_end_year=2020)
+    base = {"field": "SST", "frequency": "monthly", "eof_number": 1, "domain_mode": "AMO"}
+    amo = processor.configuration_signature("nmme", {**base, "mode": "AMO"}, args, include_mode=True)
+    nao = processor.configuration_signature(
+        "nmme", {**base, "field": "PSL", "frequency": "seasonal", "mode": "NAO"}, args, include_mode=True)
+    assert "amv_box_definition" in amo and "station_nao_scaling" in nao
+    # The field cache signature is unchanged, so only the index is rebuilt.
+    assert "amv_box" not in processor.configuration_signature("nmme", {**base, "mode": "AMO"}, args, include_mode=False)

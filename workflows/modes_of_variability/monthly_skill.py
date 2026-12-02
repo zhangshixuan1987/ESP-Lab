@@ -124,11 +124,13 @@ def nmme_all_init_average(nmme_by_init: Mapping[int, xr.Dataset]) -> xr.Dataset:
     return result
 
 
-def nmme_monthly_index_and_time(dataset: xr.Dataset) -> tuple[xr.DataArray, xr.DataArray]:
-    """Monthly NMME index and valid time with integer start years."""
+def nmme_monthly_index_and_time(
+    dataset: xr.Dataset, variable: str = "mode_index"
+) -> tuple[xr.DataArray, xr.DataArray]:
+    """Monthly NMME index (``variable``) and valid time with integer start years."""
     years = cross_source._initialization_years(dataset, "NMME")
     dataset = dataset.assign_coords(Y=years)
-    return dataset["mode_index"], dataset["valid_time"]
+    return dataset[variable], dataset["valid_time"]
 
 
 __all__ = [

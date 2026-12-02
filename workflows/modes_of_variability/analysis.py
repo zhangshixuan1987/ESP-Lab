@@ -1985,10 +1985,40 @@ def pcmdi_mode_model(
 
 
 
+# Station NAO in a multi-model (NMME) product: each model is scaled by its own
+# standard deviation. Recorded in the NMME NAO index signature.
+STATION_NAO_MULTIMODEL_SCALING = "per_model"
+
+
+def _member_model_labels(data: xr.DataArray) -> np.ndarray | None:
+    """Model name per member for ``MODEL:MEMBER`` labels (NMME), else None."""
+    if "M" not in data.coords:
+        return None
+    labels = data["M"].values.astype(str)
+    if len(labels) == 0 or not all(":" in label for label in labels):
+        return None
+    return np.asarray([label.split(":", 1)[0] for label in labels])
+
+
+def _station_scale(data: xr.DataArray) -> xr.DataArray:
+    """Standard deviation over start years and members, per lead.
+
+    For a multi-model product (``MODEL:MEMBER`` labels) each model gets its
+    own value, so models with different variance are not pooled.
+    """
+    models = _member_model_labels(data)
+    if models is None:
+        return data.std(("Y", "M"))
+    pieces = [data.isel(M=np.flatnonzero(models == model)).std(("Y", "M"))
+              .expand_dims(M=data["M"].values[models == model])
+              for model in dict.fromkeys(models)]
+    return xr.concat(pieces, dim="M").reindex(M=data["M"].values)
+
+
 def station_nao_model(data: xr.DataArray, definition: StationNaoDefinition) -> xr.DataArray:
     south = data.sel(lon=definition.south_lon % 360, lat=definition.south_lat, method="nearest")
     north = data.sel(lon=definition.north_lon % 360, lat=definition.north_lat, method="nearest")
-    return (south / south.std(("Y", "M")) - north / north.std(("Y", "M"))).rename("nao_station")
+    return (south / _station_scale(south) - north / _station_scale(north)).rename("nao_station")
 
 
 def station_nao_obs(data: xr.DataArray, definition: StationNaoDefinition) -> xr.DataArray:
