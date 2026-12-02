@@ -330,6 +330,24 @@ def test_ensure_eli_inputs_builds_only_missing_sources(tmp_path):
     assert "--force" not in obs_cmd + native_cmd
 
 
+def test_ensure_eli_inputs_rebuilds_outdated_sst_preparation(tmp_path):
+    from esp_lab.utils.sst_utils import SST_PREPROCESSING_VERSION
+
+    kwargs = _eli_input_kwargs(tmp_path)
+    for path in _all_paths(kwargs):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        xr.Dataset(attrs={"sst_preprocessing_version": SST_PREPROCESSING_VERSION - 1}).to_netcdf(path)
+    smyle_file = kwargs["model_files"]["CESM-SMYLE"]["ELI"][0]
+    xr.Dataset(attrs={"sst_preprocessing_version": SST_PREPROCESSING_VERSION}).to_netcdf(smyle_file)
+
+    commands = eli_diagnostics.ensure_eli_inputs(runner=lambda *a, **k: None, **kwargs)
+
+    # The outdated HadISST2 file is rebuilt; the current CESM-SMYLE file and the
+    # native E3SM ELI (ocean-only MPAS SST, no land mask) are kept.
+    assert len(commands) == 1
+    assert commands[0][commands[0].index("--sources") + 1] == "obs"
+
+
 def test_ensure_eli_inputs_smyle_and_nino34_commands(tmp_path):
     kwargs = _eli_input_kwargs(
         tmp_path,

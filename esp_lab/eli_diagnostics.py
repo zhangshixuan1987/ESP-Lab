@@ -355,8 +355,24 @@ def ensure_eli_inputs(
         raise ValueError("eli_grid must be 'native' or 'regridded'")
     diag_root = Path(diag_root)
 
-    def stale(files: Sequence[Path]) -> bool:
-        return mode == "rebuild" or any(not Path(path).is_file() for path in files)
+    from esp_lab.utils.sst_utils import SST_PREPROCESSING_VERSION
+
+    def outdated(path: Path) -> bool:
+        # Files from run_process_sst_index.py record the SST preparation (land
+        # mask) they used; an older version is rebuilt like a missing file.
+        try:
+            with xr.open_dataset(path, decode_times=False) as dataset:
+                version = dataset.attrs.get("sst_preprocessing_version")
+        except Exception:
+            return False  # unreadable files are reported where they are loaded
+        return version is not None and int(version) != int(SST_PREPROCESSING_VERSION)
+
+    def stale(files: Sequence[Path], *, check_version: bool = True) -> bool:
+        if mode == "rebuild":
+            return True
+        if any(not Path(path).is_file() for path in files):
+            return True
+        return check_version and any(outdated(Path(path)) for path in files)
 
     span = [
         "--init-months", *map(str, init_months),
@@ -379,7 +395,13 @@ def ensure_eli_inputs(
             ])
         native_by_nens: dict[int, list[str]] = {}
         for tag, files_by_index in model_files.items():
-            regions = [index for index, files in files_by_index.items() if stale(files)]
+            # Native E3SM ELI reads ocean-only MPAS SST (no land mask), so only
+            # a missing file triggers its rebuild.
+            native = tag != SMYLE_CACHE_TAG and eli_grid == "native"
+            regions = [
+                index for index, files in files_by_index.items()
+                if stale(files, check_version=not (native and index == "ELI"))
+            ]
             nens = int(ensemble_sizes[tag])
             if tag == SMYLE_CACHE_TAG:
                 if regions:
