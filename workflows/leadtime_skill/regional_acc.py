@@ -23,7 +23,10 @@ def natural_earth_land_mask(da: xr.DataArray) -> xr.DataArray:
     regions = getattr(regionmask.defined_regions, "natural_earth_v5_0_0", None)
     if regions is None:  # Compatibility with older supported regionmask releases.
         regions = regionmask.defined_regions.natural_earth_v4_1_0
-    land_number = regions.land_110.mask(da["lon"], da["lat"], wrap_lon=360)
+    # Let regionmask detect the longitude convention: with wrap_lon=360 it
+    # leaves the Natural Earth polygons at -180..180, so every Western
+    # Hemisphere land cell (the Americas) came out as ocean.
+    land_number = regions.land_110.mask(da["lon"], da["lat"])
     return land_number.notnull().rename("land_mask")
 
 

@@ -228,7 +228,7 @@ def plot_regional_skill(
                 ax.set_xlabel("Lead time (months)", fontsize=fontz * 0.95)
             elif ticks:
                 ax.set_xticks([t for t, _ in ticks])
-                ax.set_xticklabels([f"{t}:{name}" for t, name in ticks])
+                ax.set_xticklabels([f"{number}:{name}" for number, (_, name) in enumerate(ticks, start=1)])
                 ax.set_xlim(ticks[0][0] - 1.5, ticks[-1][0] + 1.5)
             ax.axhline(reference, color="black", linewidth=1.0)
             ax.set_ylim(*ylim)

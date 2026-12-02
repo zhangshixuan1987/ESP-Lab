@@ -75,7 +75,7 @@ def test_regional_figure_layout_and_colours():
     assert axes[0, 0].get_title(loc="left") == "(a) MAY init"
     assert axes[2, 1].get_title(loc="left") == "(f) ALL init average (monthly)"
     labels = [t.get_text() for t in axes[0, 0].get_xticklabels()]
-    assert labels[0] == "1:JJA" and labels[-1] == "19:DJF"  # leads beyond 21 are not shown
+    assert labels[0] == "1:JJA" and labels[1] == "2:SON" and labels[-1] == "7:DJF"  # lead seasons; leads beyond 21 not shown
     (legend,) = fig.legends
     assert [t.get_text() for t in legend.get_texts()] == list(systems)
     for line, system in zip(legend.get_lines(), systems):
@@ -121,3 +121,17 @@ def test_component_notebooks_choose_fitting_regions():
     assert "'H2OSNO': {'label': 'snow water equivalent', 'regions': SNOW_REGIONS}" in lnd
     snow = lnd.split("SNOW_REGIONS = (")[1].split(")")[0]
     assert "'tropical_land'" not in snow and "'africa'" not in snow and "'australia'" not in snow
+
+
+def test_land_mask_covers_the_western_hemisphere():
+    import importlib
+
+    regional_acc = importlib.import_module("workflows.leadtime_skill.regional_acc")
+    for lon in (np.arange(2.5, 360, 5.0), np.arange(-177.5, 180, 5.0)):
+        grid = xr.DataArray(np.zeros((36, lon.size)), dims=("lat", "lon"),
+                            coords={"lat": np.arange(-87.5, 90, 5.0), "lon": lon})
+        land = regional_acc.natural_earth_land_mask(grid)
+        kansas = 262.5 if lon.max() > 180 else -97.5
+        assert bool(land.sel(lat=37.5, lon=kansas))            # North America is land
+        assert bool(land.sel(lat=-12.5, lon=307.5 if lon.max() > 180 else -52.5))  # Brazil
+        assert not bool(land.sel(lat=2.5, lon=202.5 if lon.max() > 180 else -157.5))  # Pacific
