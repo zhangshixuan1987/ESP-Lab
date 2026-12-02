@@ -242,7 +242,7 @@ def ensure_upstream_products(config: Mapping[str, Any]) -> pd.DataFrame:
     """Validate MOV indices and prepare selected downstream fields when requested.
 
     MOV indices retain their dedicated EOF/station preprocessing contract and must
-    already exist (normally from 4a). ``inputs.mode`` controls preparation of the
+    already exist (normally from 5a). ``inputs.mode`` controls preparation of the
     downstream atmospheric/land products consumed by this diagnostic.
     """
     settings = config.get("inputs", {})
@@ -465,7 +465,7 @@ def compute_mov_provenance_fingerprint(
 
 
 def mov_teleconnection_cache_path(config: Mapping[str, Any]) -> Path:
-    """Return the stable, human-readable cache path for one 4b product."""
+    """Return the stable, human-readable cache path for one 5b product."""
     selection = config["selection"]
     mode = str(selection["upstream_mode"]).upper().strip()
     variable = str(selection["downstream_variable"]).upper().strip()

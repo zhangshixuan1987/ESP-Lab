@@ -60,7 +60,7 @@ def reference_path(root: Path, mode: str) -> Path:
 
 
 def skill_index_and_time(dataset: xr.Dataset) -> tuple[xr.DataArray, xr.DataArray]:
-    """Seasonal skill leads, as notebook 4a scores them, with integer start years."""
+    """Seasonal skill leads, as notebook 5a scores them, with integer start years."""
     dataset = dataset.assign_coords(Y=_initialization_years(dataset, str(dataset.attrs.get("source", "product"))))
     if {"mode_index_skill", "valid_time_skill"} <= set(dataset.data_vars):
         return dataset["mode_index_skill"].rename(skill_L="L"), dataset["valid_time_skill"].rename(skill_L="L")

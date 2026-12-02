@@ -12,9 +12,9 @@ from esp_lab import eli_diagnostics
 from esp_lab.utils.resource_utils import ResourceTracker
 
 
-ELI_NOTEBOOK = Path(__file__).parents[1] / "jupyter" / "5a_eli_skill_ts.ipynb"
+ELI_NOTEBOOK = Path(__file__).parents[1] / "jupyter" / "4a_eli_skill_ts.ipynb"
 ELI_DIAGNOSTICS_NOTEBOOK = (
-    Path(__file__).parents[1] / "jupyter" / "5b_eli_diagnostics.ipynb"
+    Path(__file__).parents[1] / "jupyter" / "4b_eli_diagnostics.ipynb"
 )
 
 
@@ -31,7 +31,7 @@ def test_eli_notebook_resolves_index_in_model_filename_templates():
     assert "E3SMLE{" not in source and "BSMYLE{" not in source
     assert 'derivation_mode = "auto"' in source
     assert '"cache_mode": derivation_mode' in source
-    # Missing inputs are built by the helper shared with 5b.
+    # Missing inputs are built by the helper shared with 4b.
     assert "eli_tools.ensure_eli_inputs(" in source
     assert 'obs_files={"ELI": [OBS_ELI_SEASONAL_FILE]}' in source
 

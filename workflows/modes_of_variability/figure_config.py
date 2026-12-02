@@ -530,7 +530,7 @@ def build_figure_setup(mode: str, *, include_nmme: bool = False) -> dict[str, ob
         "common": {"fontsize": 18, "dpi": 300},
         "eof_patterns": get_eof_pattern_settings(mode),
         "teleconnections": get_teleconnection_settings(mode),
-        # Same style as the ELI / SST-index skill figures (5a, 3a), so each
+        # Same style as the ELI / SST-index skill figures (4a, 3a), so each
         # forecast system has one colour across the gallery.
         "skill": {
             "font_size": 12, "title_font_scale": 1.0, "tick_font_scale": 0.95,
@@ -549,7 +549,7 @@ def build_figure_setup(mode: str, *, include_nmme: bool = False) -> dict[str, ob
             "model_linestyles": {"SMYLE": "--", "NMME": "--"},
             "model_markers": {"E3SM-4DEnVarOcn": "D", "E3SM-4DEnVarLnd": "^"},
         },
-        # Same style as the ELI / Niño3.4 time-series figures (5a, 3a): metric
+        # Same style as the ELI / Niño3.4 time-series figures (4a, 3a): metric
         # badge inside each panel, one framed legend row below the panels.
         "pc_time_series": {
             "font_size": 16, "title_font_scale": 1.0, "tick_font_scale": 0.90,

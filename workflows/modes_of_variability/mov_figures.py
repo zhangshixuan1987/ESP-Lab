@@ -1,4 +1,4 @@
-"""Figure code for the modes-of-variability notebooks (4a).
+"""Figure code for the modes-of-variability notebooks (5a).
 
 Moved out of the notebook so the atmospheric and ocean-mode notebooks can
 share it. Each function takes ``ctx``, a mapping of the notebook's settings and
@@ -30,7 +30,7 @@ CONTEXT_NAMES = ('ALBERS_PROJECTION_BY_MODE', 'FIGURE_OUTDIR', 'FIGURE_SETUP', '
 def plot_pc_time_series(ctx: Mapping[str, Any]) -> dict[str, Any]:
     """Projected-EOF PC time series figure (year 1 and 2, four seasons).
 
-    Code moved unchanged from notebook 4a; ``ctx`` holds the notebook settings
+    Code moved unchanged from notebook 5a; ``ctx`` holds the notebook settings
     and data it reads (FIGURE_OUTDIR, FIGURE_SETUP, analysis_methods, climy0, climy1, eof_reference_year0, eof_reference_year1, figure_dpi, hindcast_init_year0, hindcast_init_year1, init_months, model_display_names, model_index, model_time, models, obs_index, reference_product, selected_mode, skill).
     """
     FIGURE_OUTDIR = ctx['FIGURE_OUTDIR']
@@ -154,7 +154,7 @@ def plot_pc_time_series(ctx: Mapping[str, Any]) -> dict[str, Any]:
         ax.add_artist(badge)
 
 
-    # Same layout as the DJF ELI / Niño3.4 time series (5a, 3a): observations in
+    # Same layout as the DJF ELI / Niño3.4 time series (4a, 3a): observations in
     # dark grey, model ensemble means with ±1 std shading, metric badge in each panel.
     pc_method = "eof"
     pc_settings = FIGURE_SETUP["pc_time_series"]
@@ -358,7 +358,7 @@ def plot_pc_time_series(ctx: Mapping[str, Any]) -> dict[str, Any]:
 def write_skill_summary(ctx: Mapping[str, Any]) -> dict[str, Any]:
     """Compact numeric backup of lead-dependent skill (CSV).
 
-    Code moved unchanged from notebook 4a; ``ctx`` holds the notebook settings
+    Code moved unchanged from notebook 5a; ``ctx`` holds the notebook settings
     and data it reads (analysis_methods, climy0, climy1, eof_reference_year0, eof_reference_year1, hindcast_init_year0, hindcast_init_year1, init_months, model_time, models, obs_dataset, selected_mode, significance_level, skill, table_outdir, write_summary_tables).
     """
     analysis_methods = ctx['analysis_methods']
@@ -449,7 +449,7 @@ def write_skill_summary(ctx: Mapping[str, Any]) -> dict[str, Any]:
 def plot_eof_patterns(ctx: Mapping[str, Any]) -> dict[str, Any]:
     """PCMDI EOF pattern figure: reference and model patterns by season.
 
-    Code moved unchanged from notebook 4a; ``ctx`` holds the notebook settings
+    Code moved unchanged from notebook 5a; ``ctx`` holds the notebook settings
     and data it reads (ALBERS_PROJECTION_BY_MODE, FIGURE_OUTDIR, FIGURE_SETUP, eof_bootstrap_confidence, field_units, figure_dpi, fontz, init_months, model_datasets, model_display_names, models, obs_dataset, reference_product, selected_mode, source_field, suptitle_fontsize).
     """
     ALBERS_PROJECTION_BY_MODE = ctx['ALBERS_PROJECTION_BY_MODE']
@@ -1054,7 +1054,7 @@ def plot_eof_patterns(ctx: Mapping[str, Any]) -> dict[str, Any]:
 def plot_global_teleconnections(ctx: Mapping[str, Any]) -> dict[str, Any]:
     """Global teleconnection maps and their summary metrics.
 
-    Code moved unchanged from notebook 4a; ``ctx`` holds the notebook settings
+    Code moved unchanged from notebook 5a; ``ctx`` holds the notebook settings
     and data it reads (FIGURE_OUTDIR, FIGURE_SETUP, eof_reference_year0, eof_reference_year1, field_units, figure_dpi, fontz, hindcast_init_year0, hindcast_init_year1, init_months, model_display_names, model_index_files, model_product_tags, modes_variability_root, mov_teleconnections, obs_index_file, reference_product, selected_mode, source_field, table_outdir, write_summary_tables).
     """
     FIGURE_OUTDIR = ctx['FIGURE_OUTDIR']

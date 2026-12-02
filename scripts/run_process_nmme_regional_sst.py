@@ -3,7 +3,7 @@
 
 For each start month, reads the model's members from the NMME archive on their
 native grid (land masked), keeps the tropical band, removes the model's own
-lead-dependent drift, and writes every SST index used by notebooks 3a/5a:
+lead-dependent drift, and writes every SST index used by notebooks 3a/4a:
 
     <outdir>/NMME/sst_index_by_model/<model>/NMME_<model>_init<MM>_sst_indices.nc
 

@@ -1,6 +1,6 @@
-"""Lead-season skill figure for the modes of variability (4a).
+"""Lead-season skill figure for the modes of variability (5a).
 
-Same layout as the ELI and SST-index skill figures (5a, 3a): one row per start
+Same layout as the ELI and SST-index skill figures (4a, 3a): one row per start
 month (and analysis method), ACC and nRMSE side by side, ``lead:season`` tick
 labels, open ACC markers filled where p < significance, NMME as a line plus
 the min-max band of the individual models, and a one-row legend below.

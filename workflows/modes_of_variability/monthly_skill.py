@@ -1,6 +1,6 @@
-"""Monthly-lead skill of mode indices for the "ALL init average" skill row (4a).
+"""Monthly-lead skill of mode indices for the "ALL init average" skill row (5a).
 
-The seasonal rows of the 4a skill figures score 3-month means at lead seasons;
+The seasonal rows of the 5a skill figures score 3-month means at lead seasons;
 this module scores monthly-mean indices at every monthly lead with the same
 skill function (``stats.compute_skill_seasonal``) and the same common-target-
 year rule, then averages over start months as the ELI / Niño3.4 figures do.

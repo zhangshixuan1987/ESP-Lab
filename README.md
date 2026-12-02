@@ -72,13 +72,13 @@ Fields without a CESM-SMYLE benchmark (ocean `SSS` and `OHC700`, and all land fi
 | [`2a_ice_regional_leadtime_skill.ipynb`](jupyter/2a_ice_regional_leadtime_skill.ipynb) | Regional Skill | Arctic and Antarctic ACC and nRMSE versus lead for sea-ice concentration (from 1a_ice) |
 | [`3a_sst_skill_ts.ipynb`](jupyter/3a_sst_skill_ts.ipynb) | Ocean Skill | SST index skill time series (E3SM, CESM-SMYLE), plus an NMME comparison over 1982–2010 |
 | [`3b_sst_telecon.ipynb`](jupyter/3b_sst_telecon.ipynb) | Teleconnections | Sea surface temperature teleconnection diagnostics |
-| [`4a_atm_mov_analysis.ipynb`](jupyter/4a_atm_mov_analysis.ipynb) | Modes of Variability | Extratropical atmospheric modes (NAM, NAO, SAM, PNA, NPO, EA, SCA, PSA1, PSA2; sea-level pressure): EOF projection, seasonal and monthly skill, PC time series, patterns, and an NMME comparison over 1982–2010 |
-| [`4a_ocn_mov_analysis.ipynb`](jupyter/4a_ocn_mov_analysis.ipynb) | Modes of Variability | Ocean-coupled modes (PDO, NPGO, AMO; SST): the same diagnostics plus global SST teleconnection maps |
-| [`4b_atm_mov_telecon.ipynb`](jupyter/4b_atm_mov_telecon.ipynb) | Teleconnections | Teleconnection patterns of the extratropical atmospheric modes |
-| [`4b_ocn_mov_telecon.ipynb`](jupyter/4b_ocn_mov_telecon.ipynb) | Teleconnections | Teleconnection patterns of the ocean-coupled modes |
-| [`5a_eli_skill_ts.ipynb`](jupyter/5a_eli_skill_ts.ipynb) | Tropical Pacific | Equatorial Longitude Index (ELI) skill time series, plus an NMME comparison over 1982–2010 |
-| [`5b_eli_diagnostics.ipynb`](jupyter/5b_eli_diagnostics.ipynb) | ELI Diagnostics | Native & regridded ELI diagnostics across starts |
-| [`5c_eli_telecon.ipynb`](jupyter/5c_eli_telecon.ipynb) | Teleconnections | ELI precipitation and temperature teleconnections |
+| [`4a_eli_skill_ts.ipynb`](jupyter/4a_eli_skill_ts.ipynb) | Tropical Pacific | Equatorial Longitude Index (ELI) skill time series, plus an NMME comparison over 1982–2010 |
+| [`4b_eli_diagnostics.ipynb`](jupyter/4b_eli_diagnostics.ipynb) | ELI Diagnostics | Native & regridded ELI diagnostics across starts |
+| [`4c_eli_telecon.ipynb`](jupyter/4c_eli_telecon.ipynb) | Teleconnections | ELI precipitation and temperature teleconnections |
+| [`5a_atm_mov_analysis.ipynb`](jupyter/5a_atm_mov_analysis.ipynb) | Modes of Variability | Extratropical atmospheric modes (NAM, NAO, SAM, PNA, NPO, EA, SCA, PSA1, PSA2; sea-level pressure): EOF projection, seasonal and monthly skill, PC time series, patterns, and an NMME comparison over 1982–2010 |
+| [`5a_ocn_mov_analysis.ipynb`](jupyter/5a_ocn_mov_analysis.ipynb) | Modes of Variability | Ocean-coupled modes (PDO, NPGO, AMO; SST): the same diagnostics plus global SST teleconnection maps |
+| [`5b_atm_mov_telecon.ipynb`](jupyter/5b_atm_mov_telecon.ipynb) | Teleconnections | Teleconnection patterns of the extratropical atmospheric modes |
+| [`5b_ocn_mov_telecon.ipynb`](jupyter/5b_ocn_mov_telecon.ipynb) | Teleconnections | Teleconnection patterns of the ocean-coupled modes |
 | [`6a_atm_shock_ts.ipynb`](jupyter/6a_atm_shock_ts.ipynb) | Initialization Shock | Atmosphere: lead-year drift and initialization shock of global-mean TS, TREFHT, PRECT, PSL (E3SM, CESM-SMYLE) |
 | [`6a_ice_shock_ts.ipynb`](jupyter/6a_ice_shock_ts.ipynb) | Initialization Shock | Sea ice: lead-year drift and initialization shock of Arctic and Antarctic sea-ice area (E3SM) |
 | [`6a_ocn_shock_ts.ipynb`](jupyter/6a_ocn_shock_ts.ipynb) | Initialization Shock | Ocean: lead-year drift and initialization shock of global-ocean SST, SSS and OHC700 (E3SM; CESM-SMYLE for SST) |

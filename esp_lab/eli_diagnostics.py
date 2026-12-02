@@ -299,7 +299,7 @@ def compute_multimodel_skill(
 
 
 # ---------------------------------------------------------------------------
-# Input preparation shared by the ELI notebooks (5a, 5b)
+# Input preparation shared by the ELI notebooks (4a, 4b)
 # ---------------------------------------------------------------------------
 _SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 SST_INDEX_SCRIPT = _SCRIPTS_DIR / "run_process_sst_index.py"

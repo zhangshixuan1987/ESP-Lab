@@ -1,4 +1,4 @@
-"""4a monthly skill row: scoring helpers and averaging."""
+"""5a monthly skill row: scoring helpers and averaging."""
 
 import numpy as np
 import pandas as pd

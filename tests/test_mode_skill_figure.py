@@ -1,4 +1,4 @@
-"""Layout checks for the modes-of-variability skill figure (4a)."""
+"""Layout checks for the modes-of-variability skill figure (5a)."""
 
 import matplotlib
 
@@ -59,7 +59,7 @@ def test_mode_skill_figure_matches_eli_layout():
     assert axes[1, 1].get_title(loc="left") == "(d) NOV init"
     assert [axes[0, 0].get_title(), axes[0, 1].get_title()] == ["ACC", "nRMSE"]
     assert [t.get_text() for t in axes[0, 0].get_xticklabels()][-1] == "7:DJF"
-    # One legend row below the panels, in the 5a order and colours.
+    # One legend row below the panels, in the 4a order and colours.
     (legend,) = fig.legends
     assert [t.get_text() for t in legend.get_texts()] == [
         "E3SMv3-FOSIRL", "E3SMv3-Reanalysis", "CESM-SMYLE", "NMME", "NMME range",

@@ -11,7 +11,7 @@ from workflows.modes_of_variability import figure_config
 
 
 NOTEBOOK = (
-    Path(__file__).resolve().parents[1] / "jupyter" / "4a_atm_mov_analysis.ipynb"
+    Path(__file__).resolve().parents[1] / "jupyter" / "5a_atm_mov_analysis.ipynb"
 )
 FIGURE_MODULE = (
     Path(__file__).resolve().parents[1] / "workflows" / "modes_of_variability" / "mov_figures.py"
@@ -19,7 +19,7 @@ FIGURE_MODULE = (
 
 
 def _notebook_and_figure_source():
-    """4a's code: its cells plus the figure module they call."""
+    """5a's code: its cells plus the figure module they call."""
     cells = "\n".join("".join(cell.get("source", [])) for cell in json.loads(NOTEBOOK.read_text())["cells"])
     return cells + "\n" + FIGURE_MODULE.read_text()
 
@@ -319,10 +319,11 @@ import pytest as _pytest
 ])
 def test_mode_group_notebooks_accept_only_their_modes(group, modes, other):
     root = Path(__file__).resolve().parents[1] / "jupyter"
-    source_4a = "\n".join("".join(c["source"]) for c in json.loads((root / f"4a_{group}_mov_analysis.ipynb").read_text())["cells"])
-    source_4b = "\n".join("".join(c["source"]) for c in json.loads((root / f"4b_{group}_mov_telecon.ipynb").read_text())["cells"])
-    assert f"mode_group = {modes!r}" in source_4a
-    assert f"use 4a_{other}_mov_analysis.ipynb" in source_4a
-    assert f"MOV_MODES = {modes!r}" in source_4b
-    assert ("station" in source_4a.split("mode_observation_years")[0]) == (group == "atm")  # NAO station index
+    source_5a = "\n".join("".join(c["source"]) for c in json.loads((root / f"5a_{group}_mov_analysis.ipynb").read_text())["cells"])
+    source_5b = "\n".join("".join(c["source"]) for c in json.loads((root / f"5b_{group}_mov_telecon.ipynb").read_text())["cells"])
+    assert f"mode_group = {modes!r}" in source_5a
+    assert f"use 5a_{other}_mov_analysis.ipynb" in source_5a
+    assert f"MOV_MODES = {modes!r}" in source_5b
+    assert ("station" in source_5a.split("mode_observation_years")[0]) == (group == "atm")  # NAO station index
     assert not (root / "4a_mov_analysis.ipynb").exists() and not (root / "4b_mov_telecon.ipynb").exists()
+    assert not list(root.glob("4[ab]_*_mov_*.ipynb")) and not list(root.glob("5[abc]_eli_*.ipynb"))  # renumbered

@@ -1,4 +1,4 @@
-"""The 4a figure functions read every outside name from ``ctx`` (no hidden notebook globals)."""
+"""The 5a figure functions read every outside name from ``ctx`` (no hidden notebook globals)."""
 
 import ast
 import builtins
