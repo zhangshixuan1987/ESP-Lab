@@ -30,18 +30,47 @@ _MONTH_LETTERS = "JFMAMJJASOND"
 _YEAR_SPAN = re.compile(r"_y(\d{4})-(\d{4})")
 _TRUE = {1, "1", "true", "True", True}
 
+# Bounds are (west, east, south, north); longitudes may wrap (west > east).
+# Tropics/extratropics split at 20 degrees as in the WMO standard verification
+# of long-range forecasts. Ocean and land regions keep only ocean or land cells.
 REGIONS: dict[str, dict[str, object]] = {
+    # --- atmosphere (fields defined everywhere) ---
     "global": {"bounds": (0.0, 360.0, -90.0, 90.0), "mask": None, "label": "Global"},
     "land": {"bounds": (0.0, 360.0, -90.0, 90.0), "mask": "land", "label": "Land"},
     "ocean": {"bounds": (0.0, 360.0, -90.0, 90.0), "mask": "ocean", "label": "Ocean"},
-    "tropics": {"bounds": (0.0, 360.0, -30.0, 30.0), "mask": None, "label": "Tropics"},
-    "nhex": {"bounds": (0.0, 360.0, 30.0, 90.0), "mask": None, "label": "NH Extratropics"},
-    "shex": {"bounds": (0.0, 360.0, -90.0, -30.0), "mask": None, "label": "SH Extratropics"},
+    "tropics": {"bounds": (0.0, 360.0, -20.0, 20.0), "mask": None, "label": "Tropics (20°S–20°N)"},
+    "nhex": {"bounds": (0.0, 360.0, 20.0, 90.0), "mask": None, "label": "NH Extratropics (20–90°N)"},
+    "shex": {"bounds": (0.0, 360.0, -90.0, -20.0), "mask": None, "label": "SH Extratropics (20–90°S)"},
     # Broad diagnostic boxes; use AR6 polygons for formal continental claims.
     "na_box": {"bounds": (-170.0, -50.0, 20.0, 75.0), "mask": None, "label": "North America"},
     "eurasia_box": {"bounds": (-10.0, 180.0, 20.0, 75.0), "mask": None, "label": "Eurasia"},
     "conus": {"bounds": (-124.78, -66.92, 24.7, 49.4), "mask": None, "label": "CONUS"},
-    # Polar caps used by 1a_ice (poleward of 50 degrees).
+    # --- ocean basins (ocean cells only) ---
+    "global_ocean": {"bounds": (0.0, 360.0, -90.0, 90.0), "mask": "ocean", "label": "Global ocean"},
+    "tropical_pacific": {"bounds": (120.0, 290.0, -20.0, 20.0), "mask": "ocean", "label": "Tropical Pacific"},
+    "tropical_atlantic": {"bounds": (-70.0, 20.0, -20.0, 20.0), "mask": "ocean", "label": "Tropical Atlantic"},
+    "tropical_indian": {"bounds": (40.0, 120.0, -20.0, 20.0), "mask": "ocean", "label": "Tropical Indian Ocean"},
+    "north_pacific": {"bounds": (120.0, 250.0, 20.0, 65.0), "mask": "ocean", "label": "North Pacific"},
+    "north_atlantic": {"bounds": (-80.0, 0.0, 20.0, 65.0), "mask": "ocean", "label": "North Atlantic"},
+    # Subpolar gyre: the best-documented source of decadal skill.
+    "subpolar_north_atlantic": {"bounds": (-60.0, -10.0, 45.0, 65.0), "mask": "ocean",
+                                "label": "Subpolar North Atlantic"},
+    # North of the Antarctic shelf and most sea ice (HadISST holds SST at freezing there).
+    "southern_ocean": {"bounds": (0.0, 360.0, -70.0, -50.0), "mask": "ocean", "label": "Southern Ocean (50–70°S)"},
+    # --- land (land cells only) ---
+    "global_land": {"bounds": (0.0, 360.0, -90.0, 90.0), "mask": "land", "label": "Global land"},
+    "tropical_land": {"bounds": (0.0, 360.0, -20.0, 20.0), "mask": "land", "label": "Tropical land (20°S–20°N)"},
+    "nh_extratropical_land": {"bounds": (0.0, 360.0, 20.0, 90.0), "mask": "land",
+                              "label": "NH extratropical land (20–90°N)"},
+    "north_america_land": {"bounds": (-170.0, -50.0, 15.0, 75.0), "mask": "land", "label": "North America"},
+    "conus_land": {"bounds": (-124.78, -66.92, 24.7, 49.4), "mask": "land", "label": "CONUS"},
+    "south_america": {"bounds": (-85.0, -30.0, -60.0, 15.0), "mask": "land", "label": "South America"},
+    "europe": {"bounds": (-10.0, 40.0, 35.0, 72.0), "mask": "land", "label": "Europe"},
+    "asia": {"bounds": (40.0, 180.0, 5.0, 75.0), "mask": "land", "label": "Asia"},
+    "eurasia_land": {"bounds": (-10.0, 180.0, 20.0, 75.0), "mask": "land", "label": "Eurasia"},
+    "africa": {"bounds": (-18.0, 52.0, -35.0, 37.0), "mask": "land", "label": "Africa"},
+    "australia": {"bounds": (110.0, 155.0, -45.0, -10.0), "mask": "land", "label": "Australia"},
+    # --- sea ice: polar caps used by 1a_ice (poleward of 50 degrees) ---
     "arctic": {"bounds": (0.0, 360.0, 50.0, 90.0), "mask": None, "label": "Arctic (50–90°N)"},
     "antarctic": {"bounds": (0.0, 360.0, -90.0, -50.0), "mask": None, "label": "Antarctic (50–90°S)"},
 }

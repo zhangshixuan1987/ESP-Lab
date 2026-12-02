@@ -323,6 +323,14 @@ def _infer_shortname_and_type(
                 "tropics": "Tropics", "nhex": "NH Extratropics", "shex": "SH Extratropics",
                 "conus": "CONUS", "na_box": "North America", "eurasia_box": "Eurasia",
                 "arctic": "Arctic", "antarctic": "Antarctic",
+                "global_ocean": "Global Ocean", "tropical_pacific": "Tropical Pacific",
+                "tropical_atlantic": "Tropical Atlantic", "tropical_indian": "Tropical Indian",
+                "north_pacific": "North Pacific", "north_atlantic": "North Atlantic",
+                "subpolar_north_atlantic": "Subpolar N. Atlantic", "southern_ocean": "Southern Ocean",
+                "global_land": "Global Land", "tropical_land": "Tropical Land",
+                "nh_extratropical_land": "NH Extratropical Land", "north_america_land": "North America",
+                "conus_land": "CONUS", "south_america": "South America", "europe": "Europe",
+                "asia": "Asia", "eurasia_land": "Eurasia", "africa": "Africa", "australia": "Australia",
             }.get(region, region.replace("_", " ").title())
         else:
             btn_type = "Regional ACC / nRMSE"
@@ -2662,7 +2670,15 @@ def _build_html_template(manifest: dict) -> str:
                     const realms = {atm: "Atmosphere", land: "Land", lnd: "Land", ocn: "Ocean", ice: "Sea Ice"};
                     const regions = {global: "Global", land: "Land", ocean: "Ocean", tropics: "Tropics",
                         nhex: "NH Extratropics", shex: "SH Extratropics", conus: "CONUS",
-                        na_box: "North America", eurasia_box: "Eurasia", arctic: "Arctic", antarctic: "Antarctic"};
+                        na_box: "North America", eurasia_box: "Eurasia", arctic: "Arctic", antarctic: "Antarctic",
+                        global_ocean: "Global Ocean", tropical_pacific: "Tropical Pacific",
+                        tropical_atlantic: "Tropical Atlantic", tropical_indian: "Tropical Indian",
+                        north_pacific: "North Pacific", north_atlantic: "North Atlantic",
+                        subpolar_north_atlantic: "Subpolar N. Atlantic", southern_ocean: "Southern Ocean",
+                        global_land: "Global Land", tropical_land: "Tropical Land",
+                        nh_extratropical_land: "NH Extratropical Land", north_america_land: "North America",
+                        conus_land: "CONUS", south_america: "South America", europe: "Europe", asia: "Asia",
+                        eurasia_land: "Eurasia", africa: "Africa", australia: "Australia"};
                     shortname = `${realms[match[1]]} · ${match[2].toUpperCase()}`;
                     btnType = regions[match[3]] || match[3].split("_").map(
                         word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");

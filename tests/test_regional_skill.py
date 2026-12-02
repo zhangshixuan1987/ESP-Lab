@@ -96,3 +96,28 @@ def test_component_notebooks_use_shared_driver(realm, field):
     assert "regional_skill.run_regional_skill(" in source
     assert f"REALM = '{realm}'" in source
     assert not (NOTEBOOKS / "2a_regional_acc_skill_ts.ipynb").exists()
+
+
+OCEAN_REGIONS = ('global_ocean', 'tropical_pacific', 'tropical_atlantic', 'tropical_indian',
+                 'north_pacific', 'north_atlantic', 'subpolar_north_atlantic', 'southern_ocean')
+LAND_REGIONS = ('global_land', 'tropical_land', 'nh_extratropical_land', 'north_america_land',
+                'conus_land', 'south_america', 'europe', 'asia', 'eurasia_land', 'africa', 'australia')
+
+
+def test_component_regions_keep_only_their_surface_and_use_wmo_bands():
+    assert all(rs.REGIONS[name]['mask'] == 'ocean' for name in OCEAN_REGIONS)
+    assert all(rs.REGIONS[name]['mask'] == 'land' for name in LAND_REGIONS)
+    assert rs.REGIONS['tropics']['bounds'][2:] == (-20.0, 20.0)
+    assert rs.REGIONS['nhex']['bounds'][2:] == (20.0, 90.0) and rs.REGIONS['shex']['bounds'][2:] == (-90.0, -20.0)
+    assert rs.REGIONS['southern_ocean']['bounds'][2:] == (-70.0, -50.0)
+
+
+def test_component_notebooks_choose_fitting_regions():
+    def source(realm):
+        nb = json.loads((NOTEBOOKS / f"2a_{realm}_regional_leadtime_skill.ipynb").read_text())
+        return "\n".join("".join(c["source"]) for c in nb["cells"])
+    ocn, lnd = source("ocn"), source("lnd")
+    assert all(f"'{name}'" in ocn for name in OCEAN_REGIONS) and "'conus'" not in ocn
+    assert "'H2OSNO': {'label': 'snow water equivalent', 'regions': SNOW_REGIONS}" in lnd
+    snow = lnd.split("SNOW_REGIONS = (")[1].split(")")[0]
+    assert "'tropical_land'" not in snow and "'africa'" not in snow and "'australia'" not in snow
