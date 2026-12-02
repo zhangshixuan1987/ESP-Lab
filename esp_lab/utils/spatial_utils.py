@@ -211,7 +211,9 @@ def create_land_sea_mask(
             raise ImportError("regionmask is required for method='regionmask'.")
 
         land = regionmask.defined_regions.natural_earth_v5_0_0.land_110
-        mask = land.mask(target_grid["lon"], lat=target_grid["lat"], wrap_lon=False)
+        # No wrap_lon: an explicit value drops Western Hemisphere land on
+        # 0..360 grids (regionmask 0.13).
+        mask = land.mask(target_grid["lon"], lat=target_grid["lat"])
 
         if as_boolean:
             out = xr.where(mask.isnull(), False, True)

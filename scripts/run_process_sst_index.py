@@ -263,6 +263,8 @@ def _output_is_current(path: Path, args: argparse.Namespace) -> bool:
             metadata_current = (
                 dataset.attrs.get("sst_index_output_version")
                 == SST_INDEX_OUTPUT_VERSION
+                and dataset.attrs.get("sst_preprocessing_version")
+                == SST_PREPROCESSING_VERSION
                 and dataset.attrs.get("sst_land_mask")
                 == str(bool(args.sst_land_mask)).lower()
             )

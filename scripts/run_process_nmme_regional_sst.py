@@ -25,6 +25,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from workflows.modes_of_variability import analysis  # noqa: E402
+from esp_lab.data_access_nmme import NMME_SST_MASK_VERSION  # noqa: E402
 from workflows.modes_of_variability.cross_source import (  # noqa: E402
     NMME_SST_TROPICAL_BAND,
     build_nmme_model_sst_indices,
@@ -41,11 +42,13 @@ def process(args: argparse.Namespace, init_month: int) -> Path:
     path = output_path(args.outdir, args.model, init_month)
     if path.is_file() and not args.force:
         with xr.open_dataset(path) as existing:
-            current = "ELI_seas" in existing
-        if current:
+            has_eli = "ELI_seas" in existing
+            mask_version = existing.attrs.get("nmme_sst_mask_version")
+        if has_eli and mask_version == NMME_SST_MASK_VERSION:
             print(f"Reusing {path}")
             return path
-        print(f"Rebuilding {path} (no seasonal ELI)")
+        reason = "no seasonal ELI" if not has_eli else f"SST mask version {mask_version}"
+        print(f"Rebuilding {path} ({reason})")
     loader_args = argparse.Namespace(
         nmme_root=args.nmme_root, nmme_models=[args.model], nmme_field="sst", nmme_chunks="",
         nmme_sst_land_mask=True, nmme_fixed_dir=args.fixed_dir,
@@ -57,7 +60,10 @@ def process(args: argparse.Namespace, init_month: int) -> Path:
     product = build_nmme_model_sst_indices(
         sst, raw["time"].load(), model=args.model, climatology_years=args.clim_years,
     )
-    product.attrs.update(init_month=str(init_month), archive=str(args.nmme_root))
+    product.attrs.update(
+        init_month=str(init_month), archive=str(args.nmme_root),
+        nmme_sst_mask_version=NMME_SST_MASK_VERSION,
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.tmp.{uuid.uuid4().hex}")
     try:

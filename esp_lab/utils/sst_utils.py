@@ -11,8 +11,9 @@ import xarray as xr
 from esp_lab.utils.file_lock import exclusive_lock
 
 
-SST_PREPROCESSING_VERSION = 1
-LAND_MASK_VERSION = 1
+# Version 2: land masks keep the Western Hemisphere (regionmask wrap_lon fix).
+SST_PREPROCESSING_VERSION = 2
+LAND_MASK_VERSION = 2
 DEFAULT_MIN_SST_DEGC = -13.15
 DEFAULT_MAX_SST_DEGC = 56.85
 
@@ -144,7 +145,9 @@ def _natural_earth_land_mask(
 
     regions = regionmask.defined_regions.natural_earth_v5_0_0
     land = regions.land_110
-    mask = land.mask(data[lon_name], data[lat_name], wrap_lon=360)
+    # Let regionmask detect the longitude convention: an explicit wrap_lon
+    # (360 or False) drops all Western Hemisphere land in regionmask 0.13.
+    mask = land.mask(data[lon_name], data[lat_name])
     return mask.notnull().astype("int8").rename("sftlf")
 
 
