@@ -386,3 +386,12 @@ def test_sea_ice_acc_figures_are_grouped_with_lead_acc():
 
     for name in ("fig_ice_acc_sic_nh_acc.png", "fig_ice_acc_sic_sh_acc_case_difference.png"):
         assert _infer_workflow_group(name, "", "") == "LEAD_ACC"
+
+
+def test_regional_rows_list_only_their_own_regions():
+    """Regions are component-specific: no greyed-out placeholders in 2a rows."""
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "esp_lab" / "diagnostics" / "web.py").read_text()
+    assert 'const ownButtonsOnly = grp === "REGIONAL_SKILL";' in source
+    assert "if (!fig && ownButtonsOnly) return;" in source

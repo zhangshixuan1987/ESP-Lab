@@ -3192,9 +3192,15 @@ def _build_html_template(manifest: dict) -> str:
 
                     const colEntity = document.createElement("div");
                     colEntity.className = "row-entity-col";
+                    // Regions are component-specific (land, ocean, atmosphere,
+                    // sea ice), so a regional row lists only its own regions;
+                    // other sections keep placeholders to flag missing figures.
+                    const ownButtonsOnly = grp === "REGIONAL_SKILL";
                     const availCount = entityFigs.length;
                     const totalCount = allBtnTypes.length;
-                    const diagLabel = availCount === totalCount
+                    const diagLabel = ownButtonsOnly
+                        ? `${availCount} ${availCount === 1 ? 'region' : 'regions'}`
+                        : availCount === totalCount
                         ? `${availCount} ${availCount === 1 ? 'diagnostic' : 'diagnostics'}`
                         : `${availCount} / ${totalCount} diagnostics`;
                     colEntity.innerHTML = `
@@ -3211,6 +3217,7 @@ def _build_html_template(manifest: dict) -> str:
                     // active if the figure exists, disabled/unavailable otherwise.
                     allBtnTypes.forEach(bt => {
                         const fig = figByBtnType[bt];
+                        if (!fig && ownButtonsOnly) return;
                         const btn = document.createElement("button");
                         const indClass = getIndicatorClass(bt);
 
