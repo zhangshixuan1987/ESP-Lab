@@ -339,7 +339,12 @@ def test_land_acc_notebook_uses_explicit_reusable_workflow_contract():
         if cell.get("cell_type") == "code"
     )
 
-    assert "os.environ" not in source
+    # The commented test-output block at the top is allowed; no active line may
+    # change the environment.
+    active = "\n".join(
+        line for line in source.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert "os.environ" not in active
     assert "def " not in source
     assert 'detrend=RUN["detrend"]' in source
     assert "land_skill.land_skill_cache_status" in source
