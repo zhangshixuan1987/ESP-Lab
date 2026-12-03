@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from esp_lab.utils.spatial_utils import _coord_bounds_1d
+from esp_lab.utils.spatial_utils import _build_regionmask_land_source, _coord_bounds_1d
 
 
 def test_latitude_bounds_are_clipped_and_follow_coordinate_order():
@@ -74,3 +74,21 @@ np.testing.assert_allclose(result, 1.0, rtol=0.0, atol=1e-12)
     )
     if result.returncode != 0:
         pytest.skip(f"xESMF/ESMF runtime is unavailable: {result.stderr}")
+
+
+# ------------------------------------------------------------------------
+# regional average
+# ------------------------------------------------------------------------
+def test_regionmask_land_source_has_geographic_coordinates_and_binary_values():
+    pytest.importorskip("regionmask", reason="regionmask not installed")
+
+    source = _build_regionmask_land_source(resolution=10.0)
+
+    assert set(source.sftlf.dims) == {"lat", "lon"}
+    assert float(source.lat.min()) > -90.0
+    assert float(source.lat.max()) < 90.0
+    assert float(source.lon.min()) >= 0.0
+    assert float(source.lon.max()) < 360.0
+    assert np.all(np.diff(source.lat) > 0)
+    assert np.all(np.diff(source.lon) > 0)
+    assert set(np.unique(source.sftlf)) == {0.0, 1.0}

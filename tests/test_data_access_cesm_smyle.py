@@ -1,10 +1,18 @@
+import json
+from pathlib import Path
+
 import cftime
 import numpy as np
 import pytest
 import xarray as xr
+from IPython.core.interactiveshell import InteractiveShell
 
-from esp_lab import data_access_cesm_smyle as smyle
-from esp_lab import data_access_e3sm as e3sm
+from esp_lab import (
+    data_access_cesm_smyle,
+    data_access_cesm_smyle as smyle,
+    data_access_e3sm,
+    data_access_e3sm as e3sm,
+)
 
 
 def _benchmark_dataset(time_values):
@@ -84,3 +92,75 @@ def test_benchmark_path_resolves_standard_diagnostic_layout(tmp_path):
 def test_benchmark_path_reports_all_candidates_when_missing(tmp_path):
     with pytest.raises(FileNotFoundError, match="Benchmark file not found"):
         smyle.benchmark_path("TREFHT", 11, tmp_path)
+
+
+# ------------------------------------------------------------------------
+# chunking policy
+# ------------------------------------------------------------------------
+def test_e3sm_defers_concat_dimension_chunks():
+    open_chunks, post_chunks = data_access_e3sm._split_open_and_post_chunks(
+        {"Y": 1, "L": 12, "M": -1, "lat": 90, "lon": 180}
+    )
+
+    assert open_chunks == {"L": 12, "lat": 90, "lon": 180}
+    assert post_chunks == {"Y": 1, "M": -1}
+
+
+def test_cesm_smyle_defers_concat_dimension_chunks():
+    open_chunks, post_chunks = data_access_cesm_smyle._split_open_and_post_chunks(
+        {"Y": -1, "L": 12, "M": 1, "lat": 96, "lon": 144}
+    )
+
+    assert open_chunks == {"L": 12, "lat": 96, "lon": 144}
+    assert post_chunks == {"Y": -1, "M": 1}
+
+
+def test_none_chunks_use_native_open_chunks():
+    assert data_access_e3sm._split_open_and_post_chunks(None) == ({}, {})
+    assert data_access_cesm_smyle._split_open_and_post_chunks(None) == ({}, {})
+
+
+# ------------------------------------------------------------------------
+# cesm smyle benchmark notebook
+# ------------------------------------------------------------------------
+NOTEBOOK = (
+    Path(__file__).parents[1]
+    / "jupyter"
+    / "0_run_cesm_smyle_benchmark.ipynb"
+)
+
+
+def _notebook_source():
+    notebook = json.loads(NOTEBOOK.read_text())
+    return "\n".join(
+        "".join(cell.get("source", [])) for cell in notebook["cells"]
+    )
+
+
+def test_benchmark_notebook_has_a_bounded_restartable_driver():
+    source = _notebook_source()
+
+    assert '(candidate / "esp_lab").is_dir()' in source
+    assert 'sys.path.insert(0, str(REPO_ROOT))' in source
+    assert 'import esp_lab' not in source
+    assert "/global/homes/" not in source
+    assert "restart_notebook_cluster" in source
+    assert "close_notebook_resources(globals())" in source
+    assert "use_dask = True" in source
+    assert "workers = 4" in source
+    assert 'memory_limit = "4GB"' in source
+    assert "workers = 32" not in source
+    assert "prep.existing_benchmark_issues" in source
+    assert "if unsuccessful:" in source
+    assert "Benchmark output validation failed" in source
+
+
+def test_benchmark_notebook_code_cells_compile():
+    notebook = json.loads(NOTEBOOK.read_text())
+    shell = InteractiveShell.instance()
+
+    for index, cell in enumerate(notebook["cells"]):
+        if cell.get("cell_type") != "code":
+            continue
+        transformed = shell.transform_cell("".join(cell.get("source", [])))
+        compile(transformed, f"benchmark notebook cell {index}", "exec")

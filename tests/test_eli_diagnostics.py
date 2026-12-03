@@ -4,13 +4,12 @@ from pathlib import Path
 import cftime
 import numpy as np
 import pandas as pd
-import xarray as xr
 import pytest
+import xarray as xr
 from dask.base import is_dask_collection
 
 from esp_lab import eli_diagnostics
 from esp_lab.utils.resource_utils import ResourceTracker
-
 
 ELI_NOTEBOOK = Path(__file__).parents[1] / "jupyter" / "4a_eli_skill_ts.ipynb"
 ELI_DIAGNOSTICS_NOTEBOOK = (
@@ -389,3 +388,44 @@ def test_ensure_eli_inputs_require_mode_never_builds(tmp_path):
 
     with pytest.raises(FileNotFoundError, match="HadISST2_sst_ELI_seas.nc"):
         eli_diagnostics.ensure_eli_inputs(runner=runner, **kwargs)
+
+
+# ------------------------------------------------------------------------
+# eli notebook resources
+# ------------------------------------------------------------------------
+REPO_ROOT = Path(__file__).parents[1]
+
+
+def _source(name):
+    notebook = json.loads((REPO_ROOT / "jupyter" / name).read_text())
+    return "\n".join("".join(cell.get("source", [])) for cell in notebook["cells"])
+
+
+def test_eli_notebooks_use_explicit_bounded_dask_settings():
+    for name in (
+        "4a_eli_skill_ts.ipynb",
+        "4b_eli_diagnostics.ipynb",
+        "4c_eli_telecon.ipynb",
+    ):
+        source = _source(name)
+        assert '"workers": 4' in source
+        assert '"cores": 1' in source
+        assert '"memory_limit": "4GB"' in source
+        assert 'os.environ.get("CLUSTER_TYPE", "local")' in source
+        assert '"workers": 12' not in source
+        assert "restart_notebook_cluster(" in source
+        assert "close_notebook_resources(globals())" in source
+
+
+def test_teleconnection_notebook_skips_cluster_for_exact_cache_hit():
+    source = _source("4c_eli_telecon.ipynb")
+
+    assert "telecon.teleconnection_cache_path(CONFIG, inventory)" in source
+    assert 'CONFIG["cache"]["mode"] != "require"' in source
+    assert 'CONFIG["cache"]["mode"] == "rebuild"' in source
+    assert "not expected_cache.is_file()" in source
+    assert "if needs_distributed_compute else (None, None)" in source
+    assert "metrics_ds.load()" in source
+    assert source.index("metrics_ds.load()") < source.index(
+        'print("Closed teleconnection Dask resources after cache preparation.")'
+    )

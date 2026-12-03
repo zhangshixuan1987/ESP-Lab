@@ -1,6 +1,9 @@
-import pytest
 import dask
-from esp_lab.utils import notebook_resources as lifecycle
+import nbformat
+import pytest
+
+from esp_lab.utils import dask_util, notebook_resources as lifecycle
+from scripts.execute_notebook import apply_overrides
 
 
 @pytest.fixture
@@ -70,3 +73,46 @@ def test_remote_client_does_not_shutdown_scheduler(fake_kernel):
     c=Client(owned=False)
     lifecycle.close_notebook_resources({'client':c})
     assert not active and not clusters
+
+
+# ------------------------------------------------------------------------
+# execute notebook
+# ------------------------------------------------------------------------
+def test_overrides_rewrite_the_active_assignment_only():
+    nb = nbformat.v4.new_notebook()
+    nb.cells = [nbformat.v4.new_code_cell('#field = "TREFHT"\nfield = "TS"  # active\nfield == 1\nHEMISPHERE = "NH"')]
+    apply_overrides(nb, {"field": "PSL", "HEMISPHERE": "'SH'"})
+    assert nb.cells[0].source.splitlines() == ['#field = "TREFHT"', "field = 'PSL'", "field == 1", "HEMISPHERE = 'SH'"]
+    with pytest.raises(ValueError):
+        apply_overrides(nb, {"missing": "1"})
+
+
+# ------------------------------------------------------------------------
+# dask util
+# ------------------------------------------------------------------------
+def test_client_failure_closes_partially_started_local_cluster(monkeypatch):
+    clusters = []
+
+    class Cluster:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.closed = False
+            clusters.append(self)
+
+        def close(self):
+            self.closed = True
+
+    def fail_client(cluster):
+        raise RuntimeError("client startup failed")
+
+    monkeypatch.setattr("dask.distributed.LocalCluster", Cluster)
+    monkeypatch.setattr(dask_util, "Client", fail_client)
+
+    with pytest.raises(RuntimeError, match="client startup failed"):
+        dask_util.get_cluster_client(
+            dask_util.DaskConfig(cluster_type="local", workers=2, memory_limit="1GB")
+        )
+
+    assert len(clusters) == 1
+    assert clusters[0].closed
+    assert clusters[0].kwargs["memory_limit"] == "1GB"

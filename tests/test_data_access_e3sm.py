@@ -4,7 +4,12 @@ import pandas as pd
 import xarray as xr
 
 from esp_lab import data_access_e3sm
-from esp_lab.data_access_e3sm import drop_feb29, time_set_midmonth
+from esp_lab.data_access_e3sm import (
+    drop_feb29,
+    e3sm_region_mask,
+    e3sm_regional_weights,
+    time_set_midmonth,
+)
 
 
 def _dataset_with_time(times):
@@ -174,3 +179,82 @@ def test_get_monthly_data_uses_resolved_files_without_archive_discovery(monkeypa
 
     assert result.sizes == {"Y": 1, "L": 2, "M": 1}
     assert result.Y.values.tolist() == ["2000050100"]
+
+
+# ------------------------------------------------------------------------
+# e3sm mask
+# ------------------------------------------------------------------------
+def _make_da():
+    lat = np.linspace(-90, 90, 100)
+    lon = np.linspace(0, 359, 100)
+    data = np.ones((100, 100))
+    return xr.DataArray(data, coords={"lat": lat, "lon": lon}, dims=["lat", "lon"])
+
+
+def test_e3sm_region_mask_shape():
+    da = _make_da()
+    mask = e3sm_region_mask(da, [-170, -120, -5, 5])
+    assert mask.shape == da.shape
+
+
+def test_e3sm_regional_weights_zero_outside_region():
+    da = _make_da()
+    mask = e3sm_region_mask(da, [-170, -120, -5, 5])
+    weights = e3sm_regional_weights(da, [-170, -120, -5, 5])
+    bool_mask = mask.astype(bool)
+    assert (weights.where(~bool_mask).fillna(0) == 0).all()
+
+
+def test_e3sm_regional_weights_nonzero_inside_region():
+    da = _make_da()
+    mask = e3sm_region_mask(da, [-170, -120, -5, 5])
+    weights = e3sm_regional_weights(da, [-170, -120, -5, 5])
+    bool_mask = mask.astype(bool)
+    assert weights.where(bool_mask).count().values > 0
+
+
+def test_e3sm_region_mask_treats_zero_to_360_as_full_longitude():
+    da = xr.DataArray(
+        np.ones((3, 4)),
+        dims=("lat", "lon"),
+        coords={"lat": [-30.0, 0.0, 30.0], "lon": [0.0, 90.0, 180.0, 270.0]},
+    )
+
+    mask = e3sm_region_mask(da, [0.0, 360.0, -20.0, 20.0])
+
+    assert mask.sel(lat=0.0).all()
+    assert not mask.sel(lat=-30.0).any()
+    assert not mask.sel(lat=30.0).any()
+
+
+# ------------------------------------------------------------------------
+# e3sm regional statistics
+# ------------------------------------------------------------------------
+def _uniform_global_field():
+    lat = np.linspace(-90, 90, 100)
+    lon = np.linspace(0, 359, 100)
+    return xr.DataArray(
+        np.ones((lat.size, lon.size)),
+        coords={"lat": lat, "lon": lon},
+        dims=("lat", "lon"),
+    )
+
+
+def test_nino34_mask_is_nonempty_and_respects_latitude_bounds():
+    field = _uniform_global_field()
+
+    mask = e3sm_region_mask(field, [170, 240, -5, 5])
+
+    assert int(mask.sum()) > 0, "Niño3.4 must contain grid cells on a 0–360 grid"
+    selected_lat = field.lat.where(mask.any("lon"), drop=True)
+    assert float(selected_lat.min()) >= -5
+    assert float(selected_lat.max()) <= 5
+
+
+def test_equivalent_longitude_conventions_select_identical_region():
+    field = _uniform_global_field()
+
+    positive = e3sm_region_mask(field, [190, 240, -5, 5])
+    negative = e3sm_region_mask(field, [-170, -120, -5, 5])
+
+    xr.testing.assert_identical(negative, positive)

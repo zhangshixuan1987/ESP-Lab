@@ -6,9 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from workflows.modes_of_variability import orchestration
-from workflows.modes_of_variability import figure_config
-
+from workflows.modes_of_variability import figure_config, orchestration
 
 NOTEBOOK = (
     Path(__file__).resolve().parents[1] / "jupyter" / "5a_atm_mov_analysis.ipynb"

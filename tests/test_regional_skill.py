@@ -4,16 +4,15 @@ import json
 from pathlib import Path
 
 import matplotlib
-
-matplotlib.use("Agg")
-
 import numpy as np
+import pandas as pd
 import pytest
 import xarray as xr
 
 from esp_lab.plot_styles import FORECAST_SYSTEM_STYLES
 from workflows.leadtime_skill import regional_skill as rs
-from workflows.leadtime_skill.regional_acc import regional_skill_metrics
+from workflows.leadtime_skill.monthly_skill import produce_monthly_skill_cache
+from workflows.leadtime_skill.regional_acc import regional_acc, regional_skill_metrics
 
 NOTEBOOKS = Path(__file__).resolve().parents[1] / "jupyter"
 
@@ -135,3 +134,55 @@ def test_land_mask_covers_the_western_hemisphere():
         assert bool(land.sel(lat=37.5, lon=kansas))            # North America is land
         assert bool(land.sel(lat=-12.5, lon=307.5 if lon.max() > 180 else -52.5))  # Brazil
         assert not bool(land.sel(lat=2.5, lon=202.5 if lon.max() > 180 else -157.5))  # Pacific
+
+
+# ------------------------------------------------------------------------
+# regional acc
+# ------------------------------------------------------------------------
+def _acc_skill():
+    return xr.Dataset({"corr": xr.DataArray(
+        [[[0.1, 0.3], [0.5, 0.7]], [[0.2, 0.4], [0.6, 0.8]]],
+        dims=("L", "lat", "lon"), coords={"L": [1, 2], "lat": [-20, 40], "lon": [250, 300]},
+    )})
+
+
+def test_regional_acc_applies_region_and_land_masks():
+    regions = {
+        "Global": {"bounds": (0, 360, -90, 90), "mask": None},
+        "Land": {"bounds": (0, 360, -90, 90), "mask": "land"},
+        "CONUS": {"bounds": (-124.78, -66.92, 24.7, 49.4), "mask": None},
+    }
+    land = xr.DataArray([[True, False], [False, True]], dims=("lat", "lon"), coords={"lat": [-20, 40], "lon": [250, 300]})
+    area = xr.ones_like(land, dtype=float)
+    result = regional_acc(_acc_skill(), regions, land_mask=land, area=area)
+    np.testing.assert_allclose(result.sel(region="Land"), [0.4, 0.5])
+    # 250E is 110W and lies in CONUS; 300E is 60W and lies east of it.
+    np.testing.assert_allclose(result.sel(region="CONUS"), [0.5, 0.6])
+
+
+# ------------------------------------------------------------------------
+# Monthly skill keeps L=1..N and leaves leads without reference months missing
+# ------------------------------------------------------------------------
+def test_leads_without_reference_month_are_missing_not_fatal(tmp_path):
+    rng = np.random.default_rng(0)
+    years = np.arange(2000, 2008)
+    nlead = 4  # November starts: Dec, Jan, Feb, Mar
+    valid = np.array([[pd.Timestamp(y, 11, 15) + pd.DateOffset(months=l + 1) for l in range(nlead)]
+                      for y in years], dtype="datetime64[ns]")
+    time = xr.DataArray(valid, dims=("Y", "L"), coords={"Y": years, "L": np.arange(1, nlead + 1)})
+    model = xr.DataArray(rng.normal(size=(len(years), nlead, 3, 1, 1)), dims=("Y", "L", "M", "lat", "lon"),
+                         coords={"Y": years, "L": np.arange(1, nlead + 1), "lat": [0.0], "lon": [0.0]})
+    obs_time = pd.date_range("1999-01-15", "2009-12-15", freq="MS") + pd.Timedelta(days=14)
+    obs_time = obs_time[obs_time.month != 1]  # the reference never has January
+    obs = xr.DataArray(rng.normal(size=(len(obs_time), 1, 1)), dims=("time", "lat", "lon"),
+                       coords={"time": obs_time, "lat": [0.0], "lon": [0.0]})
+
+    skill = produce_monthly_skill_cache(
+        model, time, obs, climatology_years=(2000, 2007), cache_path=tmp_path / "skill.nc",
+        expected_attrs={"field": "X"}, detrend=False,
+    )
+
+    assert skill.sizes["L"] == nlead
+    assert np.isnan(skill["corr"].sel(L=2)).all()  # January target
+    assert np.isfinite(skill["corr"].sel(L=[1, 3, 4])).all()
+    assert skill.attrs["unverifiable_leads"] == "2"
