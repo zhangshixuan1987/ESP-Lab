@@ -550,47 +550,53 @@ def save_figure(fig, figpath, *, mode, metric, title="", caption="", dpi=150, **
         return
 
     manifest_path = figpath.parent / "figures.json"
+    # Notebooks running in parallel (e.g. one Slurm job per field) update the same
+    # manifest; hold a lock for the read-modify-write and the page rebuild.
+    from esp_lab.utils.file_lock import exclusive_lock
 
-    # Load existing manifest or start fresh
-    if manifest_path.exists():
-        with open(manifest_path) as fh:
-            manifest = json.load(fh)
-    else:
-        manifest = {"figures": []}
+    with exclusive_lock(manifest_path.with_name(".figures.json.lock")):
+        # Load existing manifest or start fresh
+        if manifest_path.exists():
+            with open(manifest_path) as fh:
+                manifest = json.load(fh)
+        else:
+            manifest = {"figures": []}
 
-    # Upsert: replace existing entry for same file, or append
-    filename = figpath.name
-    entry = {
-        "file": filename,
-        "mode": mode,
-        "metric": metric,
-        "title": title,
-        "caption": caption,
-        **extra,
-    }
-    # Tag the entry with its viewer section (group/shortname) so the gallery
-    # does not fall back to per-field guesses from the filename.
-    from esp_lab.diagnostics.web import annotate_figure_entry
-    annotate_figure_entry(entry)
-    figures = manifest.get("figures", [])
-    idx = next((i for i, e in enumerate(figures) if e.get("file") == filename), None)
-    if idx is not None:
-        figures[idx] = entry
-    else:
-        figures.append(entry)
+        # Upsert: replace existing entry for same file, or append
+        filename = figpath.name
+        entry = {
+            "file": filename,
+            "mode": mode,
+            "metric": metric,
+            "title": title,
+            "caption": caption,
+            **extra,
+        }
+        # Tag the entry with its viewer section (group/shortname) so the gallery
+        # does not fall back to per-field guesses from the filename.
+        from esp_lab.diagnostics.web import annotate_figure_entry
+        annotate_figure_entry(entry)
+        figures = manifest.get("figures", [])
+        idx = next((i for i, e in enumerate(figures) if e.get("file") == filename), None)
+        if idx is not None:
+            figures[idx] = entry
+        else:
+            figures.append(entry)
 
-    manifest["figures"] = figures
-    manifest["updated"] = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        manifest["figures"] = figures
+        manifest["updated"] = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    with open(manifest_path, "w") as fh:
-        json.dump(manifest, fh, indent=2)
+        temporary = manifest_path.with_name(f".{manifest_path.name}.tmp.{os.getpid()}")
+        with open(temporary, "w") as fh:
+            json.dump(manifest, fh, indent=2)
+        os.replace(temporary, manifest_path)
 
-    try:
-        from esp_lab.diagnostics.web import generate_diagnostics_webpage
-        generate_diagnostics_webpage(figpath.parent)
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning(f"Could not automatically update webpage: {e}")
+        try:
+            from esp_lab.diagnostics.web import generate_diagnostics_webpage
+            generate_diagnostics_webpage(figpath.parent)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(f"Could not automatically update webpage: {e}")
 
 
 # -----------------------------------------------------------------------------

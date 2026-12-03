@@ -65,3 +65,37 @@ $OUTPUT_ROOT/logs/                                            Slurm logs
 Each comparison folder holds `<mode>_init<MM>_nmme<years>_skill.{nc,csv,png}`;
 the NetCDF attributes list the models used and any model left out, with the
 reason.
+
+# Probabilistic skill (1d) Slurm job
+
+`run_1d_prob_skill.slurm` runs the four `1d_*_leadtime_prob_skill` notebooks for
+every field on one CPU node: each `realm:field[:hemisphere]` is its own kernel,
+run in parallel with `scripts/execute_notebook.py`, which overrides the notebook's
+"change one line" settings (`--set field=PSL --set HEMISPHERE=SH`) without editing
+it. Run `1a` for each field first. Gallery updates from the parallel runs are
+serialized by a lock on `figures.json`, and the page is rebuilt once at the end.
+
+```bash
+cd /path/to/ESP-Lab
+sbatch --account=<allocation> scripts/slurm/run_1d_prob_skill.slurm
+# a subset, e.g. after a fix to the atmosphere notebook:
+RUNS="atm:TS atm:PSL" sbatch --account=<allocation> scripts/slurm/run_1d_prob_skill.slurm
+```
+
+The script is plain bash (the `#SBATCH` lines are comments), so it also runs on an
+interactive node, e.g. while editing a notebook:
+
+```bash
+salloc --qos=interactive --constraint=cpu --nodes=1 --time=01:00:00 --account=<allocation>
+bash scripts/slurm/run_1d_prob_skill.slurm          # on the allocated node
+# or in one step from a login node:
+salloc --qos=interactive --constraint=cpu --nodes=1 --time=01:00:00 --account=<allocation> \
+    srun --ntasks=1 --cpus-per-task=256 bash scripts/slurm/run_1d_prob_skill.slurm
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RUNS` | every field of the four notebooks | `realm:field[:hemisphere]` list |
+| `RUN_DIR` | `$SCRATCH/esp_lab_1d/<jobid>` | executed notebooks and per-run logs |
+| `PYTHON` | e3sm_analysis environment | interpreter (needs nbconvert and a `python3` kernel) |
+| `ESP_LAB_FIGURE_ROOT`, `ESP_LAB_S2D_DIAG_ROOT` | production roots | test roots for a trial run |

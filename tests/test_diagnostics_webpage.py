@@ -342,7 +342,7 @@ def test_regional_skill_section_preserves_each_region_and_refreshes_old_groups(t
     html = generate_diagnostics_webpage(tmp_path, make_web_readable=False).read_text()
     assert '"REGIONAL_SKILL": "Regional ACC / nRMSE"' in html
     assert 'if (fig.group === "REGIONAL_SKILL") return "SKILL";' in html
-    assert '"LEAD_RMSE", "REGIONAL_SKILL", "SST_INDEX"' in html
+    assert '"LEAD_RMSE", "LEAD_PROB", "REGIONAL_SKILL", "SST_INDEX"' in html
     assert all(name in html for name in filenames)
 
 
@@ -413,3 +413,23 @@ def test_nmme_comparison_figures_get_their_own_button():
     entries = [annotate_figure_entry({"file": name}) for _, name, _ in cases]
     for (_, name, expected), entry in zip(cases, entries):
         assert entry["btn_type"] == expected, name
+
+
+def test_probabilistic_skill_figures_get_their_own_section_and_ordered_buttons():
+    cases = [
+        ("fig_atm_prob_ts_rpss.png", "LEAD_PROB", "TS", "RPSS Map"),
+        ("fig_ocn_prob_sst_spread_ratio.png", "LEAD_PROB", "SST", "Spread/RMSE Map"),
+        ("fig_atm_prob_ts_rpss_case_difference.png", "LEAD_PROB", "TS", "RPSS Case Difference"),
+        ("fig_lnd_prob_tws_rpss_conus.png", "LEAD_PROB", "TWS", "RPSS (CONUS)"),
+        ("fig_ice_prob_sic_nh_rocss_above.png", "LEAD_PROB", "SIC_NH", "ROCSS Upper Map"),
+        # "reliability" contains "eli"; it must not land in the ELI section.
+        ("fig_atm_prob_ts_reliability.png", "LEAD_PROB", "TS", "Reliability"),
+        ("fig_atm_prob_ts_paired_difference_global.png", "LEAD_PROB", "TS", "Paired Difference"),
+        ("fig_regional_prob_atm_ts_tropics.png", "REGIONAL_SKILL", "Atmosphere · TS · Probabilistic", "Tropics"),
+    ]
+    entries = [annotate_figure_entry({"file": name}) for name, *_ in cases]
+    for (name, group, shortname, button), entry in zip(cases, entries):
+        assert (entry["group"], entry["shortname"], entry["btn_type"]) == (group, shortname, button), name
+    ranks = {e["btn_type"]: e["btn_rank"] for e in entries if e["group"] == "LEAD_PROB"}
+    assert ranks["RPSS Map"] < ranks["Spread/RMSE Map"] < ranks["RPSS (CONUS)"] < ranks["RPSS Case Difference"]
+    assert ranks["RPSS Case Difference"] < ranks["Reliability"] < ranks["Paired Difference"]

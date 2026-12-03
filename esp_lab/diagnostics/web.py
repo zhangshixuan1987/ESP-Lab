@@ -42,6 +42,28 @@ LEAD_RMSE_BUTTON_ORDER = (
     "Total RMSE (CONUS)",
     "RMSE Difference",
 )
+# Lead-time probabilistic skill (1d): ``fig_{realm}_prob_{field}_{product}``.
+LEAD_PROB_STEM = re.compile(r"^fig_(?:atm|ocn|lnd|ice)_prob_")
+LEAD_PROB_METRICS = {
+    "rpss": "RPSS", "crpss": "CRPSS", "rocss_above": "ROCSS Upper",
+    "rocss_below": "ROCSS Lower", "spread_ratio": "Spread/RMSE",
+}
+_PROB_METRIC = "(" + "|".join(LEAD_PROB_METRICS) + ")"
+LEAD_PROB_BUTTON_RULES = (
+    (rf"_{_PROB_METRIC}_case_difference$", "{} Case Difference"),
+    (rf"_{_PROB_METRIC}_conus$", "{} (CONUS)"),
+    (r"_rank_histogram$", "Rank Histogram"),
+    (r"_reliability$", "Reliability"),
+    (r"_paired_difference(?:_[a-z_]+)?$", "Paired Difference"),
+    (rf"_{_PROB_METRIC}$", "{} Map"),
+)
+LEAD_PROB_BUTTON_ORDER = (
+    *(f"{label} Map" for label in LEAD_PROB_METRICS.values()),
+    *(f"{label} (CONUS)" for label in LEAD_PROB_METRICS.values()),
+    *(f"{label} Case Difference" for label in LEAD_PROB_METRICS.values()),
+    "Rank Histogram", "Reliability", "Paired Difference",
+)
+REGIONAL_STEM = re.compile(r"regional_(?:acc_(?:nrmse_)?|(prob)_)(atm|land|lnd|ocn|ice)_([^_]+)_(.+)$")
 # Teleconnection driver names that are not simply upper-cased; the Niño
 # indices match the SST Index section.
 TELECON_MODE_NAMES = {"nino12": "Niño1+2", "nino3": "Niño3", "nino34": "Niño3.4", "nino4": "Niño4"}
@@ -225,6 +247,11 @@ def _infer_workflow_group(filename: str, metric: str, mode: str) -> str:
     path_str = str(path_obj).lower()
     metric_lower = metric.lower()
 
+    # Before the ELI rule: "reliability" contains "eli".
+    if LEAD_PROB_STEM.match(stem) or metric_lower.startswith("leadtime_prob"):
+        return "LEAD_PROB"
+    if "regional_prob_" in stem:
+        return "REGIONAL_SKILL"
     if (
         stem.startswith(("fig_shock_", "fig_6a_", "fig_6b_"))
         or "initial_shock" in path_str
@@ -304,6 +331,17 @@ def _lead_rmse_button(stem: str) -> tuple[str, int] | None:
     return None
 
 
+def _lead_prob_button(stem: str) -> tuple[str, int] | None:
+    """Return the Lead-time probabilistic-skill button label and display rank for a figure stem."""
+    stem_lower = stem.lower()
+    for pattern, template in LEAD_PROB_BUTTON_RULES:
+        match = re.search(pattern, stem_lower)
+        if match:
+            label = template.format(*(LEAD_PROB_METRICS[g] for g in match.groups()))
+            return label, LEAD_PROB_BUTTON_ORDER.index(label)
+    return None
+
+
 def _infer_shortname_and_type(
     rel_file: str, group: str, metric: str = "", mode: str = ""
 ) -> tuple[str, str]:
@@ -319,11 +357,11 @@ def _infer_shortname_and_type(
     nmme_comparison = bool(NMME_COMPARISON_STEM.search(stem_lower))
 
     if group == "REGIONAL_SKILL":
-        match = re.search(r"regional_acc_(?:nrmse_)?(atm|land|lnd|ocn|ice)_([^_]+)_(.+)$", stem_lower)
+        match = REGIONAL_STEM.search(stem_lower)
         if match:
-            realm, field, region = match.groups()
+            prob, realm, field, region = match.groups()
             realm_label = {"atm": "Atmosphere", "land": "Land", "lnd": "Land", "ocn": "Ocean", "ice": "Sea Ice"}[realm]
-            shortname = f"{realm_label} · {field.upper()}"
+            shortname = f"{realm_label} · {field.upper()}" + (" · Probabilistic" if prob else "")
             btn_type = {
                 "global": "Global", "land": "Land", "ocean": "Ocean",
                 "tropics": "Tropics", "nhex": "NH Extratropics", "shex": "SH Extratropics",
@@ -369,6 +407,14 @@ def _infer_shortname_and_type(
                 shortname = v
                 break
         button = _lead_rmse_button(stem)
+        btn_type = button[0] if button else _humanize_figure_name(stem)
+
+    elif group == "LEAD_PROB":
+        for v in LEAD_FIELDS:
+            if f"_{v.lower()}_" in f"_{stem_lower}_":
+                shortname = v
+                break
+        button = _lead_prob_button(stem)
         btn_type = button[0] if button else _humanize_figure_name(stem)
 
     elif group == "SST_INDEX":
@@ -545,7 +591,11 @@ def annotate_figure_entry(entry: dict) -> dict:
     )
     entry["shortname"] = shortname
     entry["btn_type"] = btn_type
-    button = _lead_rmse_button(Path(name).stem) if entry["group"] == "LEAD_RMSE" else None
+    button = None
+    if entry["group"] == "LEAD_RMSE":
+        button = _lead_rmse_button(Path(name).stem)
+    elif entry["group"] == "LEAD_PROB":
+        button = _lead_prob_button(Path(name).stem)
     if button:
         entry["btn_rank"] = button[1]
     else:
@@ -2478,6 +2528,7 @@ def _build_html_template(manifest: dict) -> str:
             "ALL": "All Figures",
             "LEAD_ACC": "Lead-time ACC",
             "LEAD_RMSE": "Lead-time RMSE",
+            "LEAD_PROB": "Lead-time Probabilistic Skill",
             "REGIONAL_SKILL": "Regional ACC / nRMSE",
             "SST_INDEX": "SST Indices",
             "MOV": "Modes of Variability",
@@ -2493,6 +2544,7 @@ def _build_html_template(manifest: dict) -> str:
             "REGIONAL_SKILL": "Global and regional ACC and normalized RMSE curves versus lead time, with seasonal and monthly comparisons.",
             "LEAD_ACC": "Precipitation, pressure, temperature, and land hydrology ACC skill maps and comparisons vs lead month.",
             "LEAD_RMSE": "Root Mean Square Error (RMSE) skill maps, CONUS/Global regional summaries, and model comparisons.",
+            "LEAD_PROB": "Ensemble probabilistic skill: tercile RPSS, CRPSS, ROCSS and spread/RMSE maps, rank histograms, reliability diagrams and paired bootstrap differences.",
             "SST_INDEX": "Skill curves and ensemble-mean historical time series for tropical Pacific, Atlantic, and Indian ocean climate indices.",
             "MOV": "Principal modes of climate variability (ENSO, NAO, PDO, PNA, SAM, etc.) with EOF spatial patterns, teleconnections, and PC series.",
             "ELI": "Ensemble ENSO Longitude Index (ELI) skill scores, tracking metrics, lead-time climatologies, and NMME benchmarks.",
@@ -2605,6 +2657,11 @@ def _build_html_template(manifest: dict) -> str:
                 if (metric.includes("diff")) return "DIFFERENCE";
                 return "SKILL_MAP";
             }
+            if (fig.group === "LEAD_PROB") {
+                if (file.includes("rank_histogram") || file.includes("reliability")) return "OTHER";
+                if (file.includes("difference")) return "DIFFERENCE";
+                return "SKILL_MAP";
+            }
             if (fig.group === "SST_INDEX") {
                 return metric.includes("time_series") || file.includes("timeseries")
                     ? "TIME_SERIES" : "SKILL";
@@ -2678,7 +2735,7 @@ def _build_html_template(manifest: dict) -> str:
             const nmmeComparison = /_nmme\d{4}_\d{4}/.test(stemLower);
 
             if (group === "REGIONAL_SKILL") {
-                const match = stemLower.match(/regional_acc_(?:nrmse_)?(atm|land|lnd|ocn|ice)_([^_]+)_(.+)$/);
+                const match = stemLower.match(/regional_(?:acc_(?:nrmse_)?|(prob)_)(atm|land|lnd|ocn|ice)_([^_]+)_(.+)$/);
                 btnType = "Regional ACC / nRMSE";
                 if (match) {
                     const realms = {atm: "Atmosphere", land: "Land", lnd: "Land", ocn: "Ocean", ice: "Sea Ice"};
@@ -2693,8 +2750,8 @@ def _build_html_template(manifest: dict) -> str:
                         nh_extratropical_land: "NH Extratropical Land", north_america_land: "North America",
                         conus_land: "CONUS", south_america: "South America", europe: "Europe", asia: "Asia",
                         eurasia_land: "Eurasia", africa: "Africa", australia: "Australia"};
-                    shortname = `${realms[match[1]]} · ${match[2].toUpperCase()}`;
-                    btnType = regions[match[3]] || match[3].split("_").map(
+                    shortname = `${realms[match[2]]} · ${match[3].toUpperCase()}` + (match[1] ? " · Probabilistic" : "");
+                    btnType = regions[match[4]] || match[4].split("_").map(
                         word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
                 }
             } else if (group === "LEAD_ACC") {
@@ -2906,7 +2963,7 @@ def _build_html_template(manifest: dict) -> str:
             });
 
             const workflowOrder = [
-                "LEAD_ACC", "LEAD_RMSE", "REGIONAL_SKILL", "SST_INDEX", "MOV", "ELI", "INITIAL_SHOCK", "TELECONNECTIONS", "TC", "OTHER"
+                "LEAD_ACC", "LEAD_RMSE", "LEAD_PROB", "REGIONAL_SKILL", "SST_INDEX", "MOV", "ELI", "INITIAL_SHOCK", "TELECONNECTIONS", "TC", "OTHER"
             ];
             const groups = Object.keys(counts)
                 .filter(g => g !== "ALL")
@@ -3066,7 +3123,7 @@ def _build_html_template(manifest: dict) -> str:
             }
 
             const workflowOrder = [
-                "LEAD_ACC", "LEAD_RMSE", "REGIONAL_SKILL", "SST_INDEX", "MOV", "ELI", "INITIAL_SHOCK", "TELECONNECTIONS", "TC", "OTHER"
+                "LEAD_ACC", "LEAD_RMSE", "LEAD_PROB", "REGIONAL_SKILL", "SST_INDEX", "MOV", "ELI", "INITIAL_SHOCK", "TELECONNECTIONS", "TC", "OTHER"
             ];
             const byGroup = {};
             list.forEach(fig => {

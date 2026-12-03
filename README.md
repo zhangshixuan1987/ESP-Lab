@@ -54,6 +54,8 @@ The refactored `1a_*`, `1b_*`, and `1c_*` families separate ACC, anomaly-based R
 
 Fields without a CESM-SMYLE benchmark (ocean `SSS` and `OHC700`, and all land fields) show the E3SM cases only. Every `1a` and `1b` notebook also draws a **case-difference** figure: each E3SM experiment minus a selected control case (`ACC_DIFFERENCE_CONTROL` / `RMSE_DIFFERENCE_CONTROL`, default `E3SM-Reanalysis`).
 
+The `1d_*` notebooks score the ensemble *distribution* rather than its mean. They read the member-resolved anomalies and observations that `1a` already caches (run `1a` for a field first), keep the `1a` fixed drift and linear detrending (the ensemble-mean ACC matches `1a`), and use leave-one-year-out rank terciles and fair (ensemble-size corrected) scores so 10-member E3SM and 20-member CESM-SMYLE compare fairly. Their maps, case differences and regional curves use the `1a` and `2a` layouts.
+
 | Notebook | Focus Area | Description |
 |---|---|---|
 | [`0_run_cesm_smyle_benchmark.ipynb`](jupyter/0_run_cesm_smyle_benchmark.ipynb) | Benchmark Data | Dask-distributed preprocessing of CESM-SMYLE hindcasts |
@@ -66,6 +68,10 @@ Fields without a CESM-SMYLE benchmark (ocean `SSS` and `OHC700`, and all land fi
 | [`1c_atm_leadtime_rmse_compare.ipynb`](jupyter/1c_atm_leadtime_rmse_compare.ipynb) | Model Comparison | Direct (bias-inclusive) RMSE and significance-tested model differences (atmosphere) |
 | [`1c_ocn_leadtime_rmse_compare.ipynb`](jupyter/1c_ocn_leadtime_rmse_compare.ipynb) | Model Comparison | Direct (bias-inclusive) RMSE and significance-tested model differences (ocean: SST, SSS, OHC700) |
 | [`1c_lnd_leadtime_rmse_compare.ipynb`](jupyter/1c_lnd_leadtime_rmse_compare.ipynb) | Model Comparison | Direct-RMSE comparison between E3SM land cases, global and CONUS (absolute-value reference required; skipped for TWS) |
+| [`1d_atm_leadtime_prob_skill.ipynb`](jupyter/1d_atm_leadtime_prob_skill.ipynb) | Probabilistic Skill | Ensemble probabilistic skill (tercile RPSS, CRPSS, ROCSS, spread/RMSE), rank histograms, reliability diagrams, regional curves and paired source differences (atmosphere; E3SM and CESM-SMYLE) |
+| [`1d_ocn_leadtime_prob_skill.ipynb`](jupyter/1d_ocn_leadtime_prob_skill.ipynb) | Probabilistic Skill | The same for SST, SSS and OHC700 (CESM-SMYLE for SST) |
+| [`1d_lnd_leadtime_prob_skill.ipynb`](jupyter/1d_lnd_leadtime_prob_skill.ipynb) | Probabilistic Skill | The same for H2OSNO, H2OSOI and TWS, with a CONUS RPSS zoom |
+| [`1d_ice_leadtime_prob_skill.ipynb`](jupyter/1d_ice_leadtime_prob_skill.ipynb) | Probabilistic Skill | The same for sea-ice concentration on Arctic and Antarctic polar caps |
 | [`2a_atm_regional_leadtime_skill.ipynb`](jupyter/2a_atm_regional_leadtime_skill.ipynb) | Regional Skill | Regional ACC and nRMSE versus lead (seasonal rows from 1a_atm, monthly ALL-init row) for TREFHT, TS, PRECT and PSL; E3SM and CESM-SMYLE |
 | [`2a_lnd_regional_leadtime_skill.ipynb`](jupyter/2a_lnd_regional_leadtime_skill.ipynb) | Regional Skill | Regional ACC and nRMSE versus lead for TWS, H2OSNO and H2OSOI (from 1a_lnd) |
 | [`2a_ocn_regional_leadtime_skill.ipynb`](jupyter/2a_ocn_regional_leadtime_skill.ipynb) | Regional Skill | Regional ACC and nRMSE versus lead for SST, SSS and OHC700 (from 1a_ocn); CESM-SMYLE for SST |
@@ -138,6 +144,7 @@ Within each experiment or multi-model directory, subdirectories partition datase
 | **Lead-Time Skill (monthly, 2a)** | `<source>/leadtime_acc/skill_monthly/{realm}/{FIELD}/` | `{source}_init{MM}_{FIELD}_monthly_skill_y{start}-{end}_clim{c0}-{c1}_l1-24.nc` |
 | **Prepared inputs** | `<source>/leadtime_acc/prepared_skill/{realm}/{FIELD}/` | `{source}_init{MM}_{FIELD}_seasonal_anomaly_y{start}-{end}_ny{N}_clim_{c0}_{c1}_m{members}_l{leads}_{grid}_{units}.nc` |
 | **Direct RMSE (1c)** | `<source>/leadtime_acc/comparison/{realm}/direct_rmse/{FIELD}/`<br>`<source>/leadtime_rmse/inputs/{atm,ocn}/{FIELD}/` | `{source}_{FIELD}_direct_rmse_init{MM}_years_{start}-{end}_ny{N}.nc`<br>`{source}_minus_{reference}_{FIELD}_direct_rmse_diff_init{MM}_years_{start}-{end}_ny{N}.nc` |
+| **Probabilistic skill (1d)** | `<source>/leadtime_prob/skill/{atm,ocn,lnd,ice}/{FIELD}/` | `{source}_init{MM}_{FIELD}_probskill_y{start}-{end}_ny{N}_clim_{c0}_{c1}_l1-8_{grid}[_detrend].nc` (per-year RPS, CRPS, tercile probabilities, spread/error terms, observed rank) |
 | **Teleconnections** | `<source>/leadtime_telec/`<br>`observations/leadtime_telec/` | `{source}_teleconnection_{index}_{VAR}_verify{start}_{end}_{grid}.nc`<br>*(e.g., `JRA55_FOSIRL_teleconnection_AMO_PSL_verify1981_2011_5x5deg.nc`, `observations_teleconnection_AMO_PSL_verify1981_2011_5x5deg.nc`)* |
 | **Modes of Var** | `<source>/modes_variability/{fields,modes,regression_patterns,skill}/` | Skill: `{source}_init{MM}_{MODE}_eof_skill_eofref{y0}_{y1}_init{y0}_{y1}_clim{c0}_{c1}_..._detrend.nc` |
 | **SST & ELI indices** | `<source>/sst_index/timeseries/`<br>`multimodel/eli/` | `{source}_init{MM}_TS_y{start}-{end}_N{members}_M{leads}_{INDEX}SST_{mon,seas}.nc`<br>`{source}_init{MM}_ELI[_native]_y{start}-{end}_N{members}_M{leads}[_seas].nc`, `eli_multimodel_skill_{start}_{end}.nc` |
@@ -157,6 +164,7 @@ All diagnostic plots are published into a unified web-accessible root (e.g., `/g
 | **Land normalized RMSE** | `1b_lnd` | `fig_lnd_rmse_{field}_rmse[_{conus,case_difference}].png` | `fig_lnd_rmse_h2osoi_rmse.png` |
 | **Direct RMSE comparison** | `1c_*` | `fig_rmse_compare_{field}_rmse_compare_{global,conus}.png`<br>`fig_rmse_compare_{field}_rmse_difference_compare_init{MM}.png` (atm/ocn), `..._rmse_difference_global_init{MM}.png` (land) | `fig_rmse_compare_prect_rmse_compare_global.png`, `fig_rmse_compare_prect_rmse_difference_compare_init05.png` |
 | **Regional ACC / nRMSE** | `2a` | `fig_regional_acc_nrmse_{atm,ocn,lnd}_{field}_{region}.png` | `fig_regional_acc_nrmse_lnd_tws_global.png`, `fig_regional_acc_nrmse_ocn_sst_tropics.png` |
+| **Probabilistic skill** | `1d_*` | `fig_{realm}_prob_{field}[_{nh,sh}]_{rpss,crpss,rocss_above,rocss_below,spread_ratio}[_case_difference,_conus].png`<br>`fig_{realm}_prob_{field}[_{nh,sh}]_{rank_histogram,reliability}.png`, `fig_{realm}_prob_{field}[_{nh,sh}]_paired_difference_{region}.png`<br>`fig_regional_prob_{realm}_{field}_{region}.png` | `fig_atm_prob_ts_rpss.png`, `fig_ice_prob_sic_nh_rpss_case_difference.png`, `fig_regional_prob_atm_ts_tropics.png` |
 | **SST Indices** | `3a` | `fig_sst_index_{index}_{acc_skill,acc_skill_nmme1982_2010,time_series}.png` | `fig_sst_index_nino3_4_acc_skill.png`, `fig_sst_index_roni_time_series.png` |
 | **SST / MOV / ELI Teleconnections** | `3b`, `4b`, `5c` | `fig_teleconnection_{index}_{VAR}_{correlation_reference_comparison,summary,taylor_diagram}.png` | `fig_teleconnection_Nino34_TREFHT_summary.png`, `fig_teleconnection_NAO_PRECT_taylor_diagram.png` |
 | **Modes of Var** | `4a` | `fig_mov_{mode}_{skill,skill_nmme1982_2010,pc_time_series,eof_patterns_year{1,2},global_teleconnection_patterns_init{MM}}.png` | `fig_mov_nam_skill.png`, `fig_mov_pdo_pc_time_series.png` |

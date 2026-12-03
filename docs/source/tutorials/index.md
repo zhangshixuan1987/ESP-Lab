@@ -22,6 +22,10 @@ Fields without a CESM-SMYLE benchmark (ocean `SSS` and `OHC700`, and all land fi
 | `1c_atm_leadtime_rmse_compare.ipynb` | Model Comparison | Direct (bias-inclusive) RMSE and significance-tested model differences (atmosphere) |
 | `1c_ocn_leadtime_rmse_compare.ipynb` | Model Comparison | Direct (bias-inclusive) RMSE and significance-tested model differences (ocean: SST, SSS, OHC700) |
 | `1c_lnd_leadtime_rmse_compare.ipynb` | Model Comparison | Direct-RMSE comparison between E3SM land cases, global and CONUS (absolute-value reference required; skipped for TWS) |
+| `1d_atm_leadtime_prob_skill.ipynb` | Probabilistic Skill | Ensemble probabilistic skill (tercile RPSS, CRPSS, ROCSS, spread/RMSE), rank histograms, reliability diagrams, regional curves and paired source differences (atmosphere; E3SM and CESM-SMYLE) |
+| `1d_ocn_leadtime_prob_skill.ipynb` | Probabilistic Skill | The same for SST, SSS and OHC700 (CESM-SMYLE for SST) |
+| `1d_lnd_leadtime_prob_skill.ipynb` | Probabilistic Skill | The same for H2OSNO, H2OSOI and TWS, with a CONUS RPSS zoom |
+| `1d_ice_leadtime_prob_skill.ipynb` | Probabilistic Skill | The same for sea-ice concentration on Arctic and Antarctic polar caps |
 | `2a_atm_regional_leadtime_skill.ipynb` | Regional Skill | Regional ACC and nRMSE versus lead (seasonal rows from 1a_atm, monthly ALL-init row) for TREFHT, TS, PRECT and PSL; E3SM and CESM-SMYLE |
 | `2a_lnd_regional_leadtime_skill.ipynb` | Regional Skill | Regional ACC and nRMSE versus lead for TWS, H2OSNO and H2OSOI (from 1a_lnd) |
 | `2a_ocn_regional_leadtime_skill.ipynb` | Regional Skill | Regional ACC and nRMSE versus lead for SST, SSS and OHC700 (from 1a_ocn); CESM-SMYLE for SST |
