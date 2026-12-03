@@ -2,12 +2,15 @@
 
 Test modules are named for the scientific or workflow behavior they protect,
 not for when or why they were added. Prefer names such as
-`test_data_access_obs.py` and `test_modes_of_variability_teleconnections.py`.
+`test_data_access.py` and `test_modes_of_variability_teleconnections.py`.
 
-There is one module per code area, e.g. `test_data_access_e3sm.py`,
-`test_leadtime_workflow.py` (atmosphere and ocean 1a notebooks),
-`test_regional_skill.py` (2a), `test_modes_of_variability_*.py` (5a/5b),
-`test_initial_shock*.py` (6a/6b). Add new tests to the module of the code they
+There is one module per code area, e.g. `test_data_access.py` (E3SM, CESM-SMYLE
+and observation readers), `test_utils.py` (paths, filenames, locks, regridding,
+notebook execution), `test_leadtime_workflow.py` and `test_leadtime_caches.py`
+(1a), `test_probabilistic_skill.py` (1d), `test_rmse_comparison.py` (1c),
+`test_regional_skill.py` (2a), `test_sst_index.py` and `test_teleconnections.py`
+(3a/3b), `test_eli_diagnostics.py` (4a-4c), `test_modes_of_variability_*.py`
+(5a/5b) and `test_initial_shock.py` (6a/6b). Add new tests to the module of the code they
 test instead of creating a new file; within a module, a commented banner groups
 related tests.
 
