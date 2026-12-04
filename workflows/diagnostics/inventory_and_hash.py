@@ -40,6 +40,7 @@ Outputs
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import warnings
@@ -80,6 +81,35 @@ from .ic_config import build_ic_config, load_config
 # ===========================================================================
 # Main
 # ===========================================================================
+
+
+def _inventory_settings(ic_cfg) -> dict:
+    """Settings that decide which files an inventory lists and hashes."""
+    return {
+        "components": [
+            [c.name, c.file_glob, bool(c.per_member), c.member_pattern] for c in ic_cfg.components
+        ],
+        "atm_hash_all_members": bool(ic_cfg.atm_hash_all_members),
+        "non_atm_hash_per_member": bool(ic_cfg.non_atm_hash_per_member),
+    }
+
+
+def _settings_path(csv_path: Path) -> Path:
+    return csv_path.with_suffix(".settings.json")
+
+
+def _settings_match(csv_path: Path, cached: pd.DataFrame, settings: dict) -> bool:
+    """Whether a saved inventory was built with ``settings``. Inventories saved
+    before the settings were recorded are kept if they cover exactly the
+    configured components."""
+    recorded = _settings_path(csv_path)
+    if recorded.is_file():
+        try:
+            return json.loads(recorded.read_text()) == settings
+        except ValueError:
+            return False
+    configured = {name for name, *_ in settings["components"]}
+    return set(cached.get("component", pd.Series(dtype=str)).dropna()) == configured
 
 
 def run(
@@ -154,6 +184,7 @@ def run(
         )
         return pd.DataFrame(columns=AUDIT_MANIFEST_COLUMNS)
 
+    inventory_settings = _inventory_settings(ic_cfg)
     all_dfs = []
     for pair_obj in active_pairs:
         cached_csv = manifests_dir / f"{pair_obj.date_str}.csv"
@@ -174,7 +205,8 @@ def run(
                     and cached.get("test_sha256", pd.Series(dtype=str)).fillna("").ne("").all()
                 )
             )
-            if required.issubset(cached.columns) and paths_match and hashes_complete:
+            settings_match = _settings_match(cached_csv, cached, inventory_settings)
+            if required.issubset(cached.columns) and paths_match and hashes_complete and settings_match:
                 if verbose:
                     print(f"  [REUSE] {pair_obj.date_str} → {cached_csv}")
                 all_dfs.append(cached[AUDIT_MANIFEST_COLUMNS])
@@ -194,8 +226,9 @@ def run(
             non_atm_hash_per_member=ic_cfg.non_atm_hash_per_member,
         )
 
-        # Write per-date CSV
+        # Write per-date CSV, then the settings it was built with.
         csv_path = write_audit_csv(df, manifests_dir, prefix=pair_obj.date_str)
+        _settings_path(csv_path).write_text(json.dumps(inventory_settings, sort_keys=True, indent=2) + "\n")
         if verbose:
             print(f"    → {csv_path}")
 

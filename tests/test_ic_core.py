@@ -670,3 +670,27 @@ def test_rmse_bar_chart_shows_each_variable_once(tmp_path, monkeypatch):
     stats = stats[stats.component == "atm"]
     plots._rmse_bar_chart(stats, "1980-05-01-00000", "atm", 10, tmp_path / "bar.png")
     assert drawn["y"] == ["T"]
+
+
+def test_saved_inventory_is_reused_only_with_the_same_component_settings(tmp_path):
+    import json
+
+    import pandas as pd
+
+    from workflows.diagnostics.inventory_and_hash import _settings_match
+
+    settings = {"components": [["atm", "*.eam.i.*.nc", True, "EN\\d{2}"], ["ocn", "*.mpaso.rst.*.nc", False, "EN\\d{2}"]],
+                "atm_hash_all_members": True, "non_atm_hash_per_member": False}
+    csv = tmp_path / "1980-05-01-00000.csv"
+    inventory = pd.DataFrame({"component": ["atm", "atm", "ocn"]})
+
+    # Saved before the settings were recorded: kept only for the same components.
+    assert _settings_match(csv, inventory, settings)
+    assert not _settings_match(csv, inventory, {**settings, "components": settings["components"] + [["lnd", "*.elm.r.*.nc", False, ""]]})
+
+    csv.with_suffix(".settings.json").write_text(json.dumps(settings))
+    assert _settings_match(csv, inventory, settings)
+    changed = json.loads(json.dumps(settings))
+    changed["components"][1][1] = "*.mpaso.rst.0001-*.nc"
+    assert not _settings_match(csv, inventory, changed)
+    assert not _settings_match(csv, inventory, {**settings, "non_atm_hash_per_member": True})
