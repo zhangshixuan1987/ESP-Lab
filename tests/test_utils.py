@@ -365,7 +365,9 @@ def test_lock_path_releases(tmp_path):
 def test_lock_creates_and_removes_lock_dir(tmp_path):
     lock = tmp_path / "a.lock"
     with exclusive_lock(lock):
-        assert (tmp_path / "a.lock.d" / "owner").is_file()
+        owners = list((tmp_path / "a.lock.d").glob("owner.*"))
+        assert len(owners) == 1
+        assert f"pid={os.getpid()}" in owners[0].read_text()
     assert not (tmp_path / "a.lock.d").exists()
 
 
@@ -406,8 +408,23 @@ def test_live_lock_is_not_taken_over_after_stale_threshold(tmp_path):
         with pytest.raises(TimeoutError, match="verify the owner"):
             with exclusive_lock(lock, timeout=0.05, stale_after=0.01, poll_interval=0.01):
                 pytest.fail("A live lock must not be taken over")
-        assert (tmp_path / "a.lock.d" / "owner").is_file()
+        assert len(list((tmp_path / "a.lock.d").glob("owner.*"))) == 1
     assert not (tmp_path / "a.lock.d").exists()
+
+
+def test_original_owner_cannot_remove_replacement_lock(tmp_path):
+    lock = tmp_path / "a.lock"
+    lock_dir = tmp_path / "a.lock.d"
+    original = exclusive_lock(lock)
+    original.__enter__()
+    lock_dir.rename(tmp_path / "displaced-lock")
+    with exclusive_lock(lock):
+        owners = list(lock_dir.glob("owner.*"))
+        assert len(owners) == 1
+        with pytest.raises(RuntimeError, match="Lock ownership lost"):
+            original.__exit__(None, None, None)
+        assert owners[0].is_file()
+    assert not lock_dir.exists()
 
 
 def _increment(path, lock):

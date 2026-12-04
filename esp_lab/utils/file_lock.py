@@ -1,14 +1,16 @@
 """Exclusive directory locks that work on Perlmutter CFS nodes.
 
 All callers use the same atomic ``mkdir`` protocol. Lock directories are
-never removed based on age alone: after a crash, verify the recorded owner is
-no longer running before manually removing its lock directory.
+never removed based on age alone: after a crash, verify the host and PID in
+the ``owner.<token>`` file are no longer running before manually removing
+its lock directory. Never remove a lock while its owner is active.
 """
 
 from __future__ import annotations
 
 import os
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -49,12 +51,18 @@ def exclusive_lock(
                     f"Timed out after {timeout:.0f}s waiting for lock {lock_dir}{advice}"
                 ) from None
             time.sleep(poll_interval)
+    owner = lock_dir / f"owner.{uuid.uuid4().hex}"
     try:
-        (lock_dir / "owner").write_text(f"{os.uname().nodename} pid={os.getpid()}\n")
+        owner.write_text(f"{os.uname().nodename} pid={os.getpid()}\n")
+    except OSError:
+        owner.unlink(missing_ok=True)
+        lock_dir.rmdir()
+        raise
+    try:
         yield
     finally:
-        (lock_dir / "owner").unlink(missing_ok=True)
         try:
-            lock_dir.rmdir()
-        except OSError:
-            pass
+            owner.unlink()
+        except FileNotFoundError as exc:
+            raise RuntimeError(f"Lock ownership lost for {lock_dir}") from exc
+        lock_dir.rmdir()
