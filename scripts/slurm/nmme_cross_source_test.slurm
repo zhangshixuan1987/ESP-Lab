@@ -103,9 +103,12 @@ if [[ "${STEP}" == "render" ]]; then
   roots=("${OUTPUT_ROOT}"/nmme_models/*)
   models_arg=()
   [[ "${NMME_MODELS}" != "auto" ]] && models_arg=(--models ${NMME_MODELS})
+  # Run every comparison, then fail the job if any of them failed.
+  failed=0
   run_render() {
     "${PYTHON}" scripts/render_nmme_comparison.py --diag-root "${DIAG_ROOT}" \
-      --nmme-root "${roots[@]}" --modes ${MODES} --init-months ${INIT_MONTHS} "$@" || true
+      --nmme-root "${roots[@]}" --modes ${MODES} --init-months ${INIT_MONTHS} "$@" \
+      || { echo "Render failed: $*" >&2; failed=1; }
   }
   read -r y0 y1 <<< "${NMME_YEARS}"
   run_render --years "${y0}" "${y1}" "${models_arg[@]}" --outdir "${OUTPUT_ROOT}/figures/nmme_${y0}_${y1}"
@@ -117,7 +120,7 @@ if [[ "${STEP}" == "render" ]]; then
     read -r c0 c1 <<< "${CHECK_YEARS}"
     run_render --years "${c0}" "${c1}" --outdir "${OUTPUT_ROOT}/figures/check_nmme_${c0}_${c1}"
   fi
-  exit 0
+  exit "${failed}"
 fi
 
 echo "Unknown STEP=${STEP}" >&2
