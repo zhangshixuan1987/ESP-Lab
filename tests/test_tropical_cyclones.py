@@ -58,3 +58,32 @@ def test_rebuild_rejects_pair_with_one_unchanged_output(tracking_pair):
     assert json.loads(receipt.read_text()) is None
     with pytest.raises(FileNotFoundError, match="missing or stale"):
         ensure_tracks(**args, mode="require")
+
+
+def test_relative_roots_resolve_against_the_callers_directory(tmp_path, monkeypatch):
+    caller_dir, repo = tmp_path / "caller", tmp_path / "repo"
+    caller_dir.mkdir()
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "run_process_tc_track_e3sm.py").write_text("")
+    monkeypatch.chdir(caller_dir)
+    calls = []
+
+    def fake_cli(cmd, *, cwd, **_kwargs):
+        calls.append((cmd, cwd))
+        out = Path(cmd[cmd.index("--outdir") + 1])
+        if not out.is_absolute():  # how the real CLI would see it, from cwd
+            out = Path(cwd) / out
+        for path in track_paths(out, "case", "member", "set1"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("tracked")
+
+    report = ensure_tracks(
+        repo_root="../repo", track_root="outputs", cases=["case"], members=["member"],
+        parsets=["set1"], settings={"sim_dir": Path("sims")}, runner=fake_cli,
+    )
+    assert report["built"] == 1
+    cmd, cwd = calls[0]
+    assert Path(cwd) == repo
+    assert cmd[cmd.index("--outdir") + 1] == str(caller_dir / "outputs")
+    assert cmd[cmd.index("--sim-dir") + 1] == str(caller_dir / "sims")
+    assert all(path.is_file() for path in track_paths(caller_dir / "outputs", "case", "member", "set1"))

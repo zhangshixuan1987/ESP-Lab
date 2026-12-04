@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import uuid
@@ -39,6 +40,11 @@ def ensure_tracks(*, repo_root, track_root, cases, members, parsets, settings,
     if set(parsets) - WARM_CORE.keys():
         raise ValueError(f"Unknown tracking methods: {set(parsets) - WARM_CORE.keys()}")
     runner = runner or subprocess.run
+    # The CLI runs in repo_root, so relative paths must not depend on the caller's cwd.
+    absolute = lambda path: Path(os.path.abspath(path))  # noqa: E731
+    repo_root, track_root = absolute(repo_root), absolute(track_root)
+    settings = {key: absolute(value) if isinstance(value, Path) else value
+                for key, value in settings.items()}
     report = {"reused": 0, "legacy_reused": 0, "built": 0}
     pending = []
     for parset in parsets:
