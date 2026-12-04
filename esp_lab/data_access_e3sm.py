@@ -999,6 +999,7 @@ def get_monthly_data(
         else:
             raise
 
+    opened = ds
     ds = ds.assign_coords(Y=("Y", valid_inits))
     n_members_loaded = ds.sizes["M"]
     if n_members_loaded != len(members):
@@ -1016,7 +1017,8 @@ def get_monthly_data(
     ds.attrs["verification_time_construction"] = "init_tag_plus_lead_v1"
     if post_chunks:
         ds = ds.chunk(post_chunks)
-
+    # Derived datasets do not inherit the file handles: close() must reach them.
+    ds.set_close(opened.close)
     return ds
 
 def e3sm_region_mask(da, lonlat, lat_name="lat", lon_name="lon"):

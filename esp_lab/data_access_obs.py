@@ -849,7 +849,7 @@ def get_monthly_data(
             decode_times=decode_times,
             base_year=base_year,
         )
-        return _rename_field_if_needed(out, preproc_field, field_resolved)
+        return _closing(ds, _rename_field_if_needed(out, preproc_field, field_resolved))
 
     if callable(preproc):
         out = preproc(
@@ -862,7 +862,7 @@ def get_monthly_data(
             decode_times=decode_times,
             base_year=base_year,
         )
-        return _rename_field_if_needed(out, preproc_field, field_resolved)
+        return _closing(ds, _rename_field_if_needed(out, preproc_field, field_resolved))
 
     raise TypeError(
         "preproc must be 'default' or a callable with signature "
@@ -881,6 +881,14 @@ def resolve_glob_files(path_pattern: str) -> List[Path]:
     if not paths:
         raise FileNotFoundError(f"No observational files match {path_pattern!r}")
     return paths
+
+
+def _closing(opened: xr.Dataset, result):
+    """Let ``result.close()`` release the files behind ``opened`` (derived
+    datasets do not inherit them)."""
+    if isinstance(result, xr.Dataset) and result is not opened:
+        result.set_close(opened.close)
+    return result
 
 
 def get_monthly_data_from_pattern(
@@ -927,7 +935,7 @@ def get_monthly_data_from_pattern(
         )
 
     if preproc == "default":
-        return preprocessor_monthly(
+        return _closing(ds, preprocessor_monthly(
             ds,
             field=field,
             start_year=start_year,
@@ -936,10 +944,10 @@ def get_monthly_data_from_pattern(
             calendar=calendar,
             decode_times=decode_times,
             base_year=base_year,
-        )
+        ))
 
     if callable(preproc):
-        return preproc(
+        return _closing(ds, preproc(
             ds,
             field=field,
             start_year=start_year,
@@ -948,7 +956,7 @@ def get_monthly_data_from_pattern(
             calendar=calendar,
             decode_times=decode_times,
             base_year=base_year,
-        )
+        ))
 
     raise TypeError(
         "preproc must be 'default' or a callable with signature "

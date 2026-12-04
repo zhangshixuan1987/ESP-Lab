@@ -771,3 +771,24 @@ def test_crop_time_rejects_reversed_year_bounds():
 
     with pytest.raises(ValueError, match="must be <="):
         crop_time(source, start_year=2002, end_year=2000)
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc to count open files")
+def test_closing_a_loaded_observation_dataset_releases_its_file(tmp_path):
+    import os
+
+    from esp_lab import data_access_obs
+
+    path = tmp_path / "tas.nc"
+    time = pd.date_range("1990-01-15", periods=24, freq="MS")
+    xr.Dataset({"tas": (("time", "lat", "lon"), np.ones((24, 2, 2)))},
+               coords={"time": time, "lat": [0.0, 1.0], "lon": [0.0, 1.0]}).to_netcdf(path)
+
+    def open_files():
+        return sum(os.path.realpath(f"/proc/self/fd/{fd}") == str(path) for fd in os.listdir("/proc/self/fd"))
+
+    dataset = data_access_obs.get_monthly_data_from_pattern(str(path), "tas", start_year="1990", end_year="1991")
+    dataset["tas"].load()
+    assert open_files() == 1
+    dataset.close()
+    assert open_files() == 0
