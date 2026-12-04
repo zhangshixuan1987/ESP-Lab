@@ -1,5 +1,6 @@
 import importlib
 import json
+import linecache
 import multiprocessing
 import os
 import re
@@ -592,6 +593,37 @@ def compute(x):
 )
 def test_digest_follows_what_constants_are_built_from(digest_of, change):
     assert digest_of(DERIVED) != digest_of(DERIVED.replace(*change))
+
+
+def test_digest_follows_constants_imported_from_another_module(tmp_path, monkeypatch):
+    from esp_lab.utils import code_identity
+
+    package = tmp_path / "codeid_imports"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "mod.py").write_text(
+        "from codeid_imports.consts import SCALE as FACTOR\n\n"
+        "def compute(x):\n    return x * FACTOR\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(code_identity, "PROJECT_PACKAGES", ("esp_lab", "workflows", "codeid_imports"))
+    # Rewrites within one second must not be served from bytecode or source caches.
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+
+    def digest(scale):
+        (package / "consts.py").write_text(f"SCALE = {scale}\n")
+        for name in [k for k in sys.modules if k.startswith("codeid_imports")]:
+            sys.modules.pop(name)
+        importlib.invalidate_caches()
+        linecache.clearcache()
+        return code_digest([importlib.import_module("codeid_imports.mod").compute])
+
+    try:
+        assert digest(2) == digest(2)
+        assert digest(2) != digest(5)
+    finally:
+        for name in [k for k in sys.modules if k.startswith("codeid_imports")]:
+            sys.modules.pop(name)
 
 
 # ------------------------------------------------------------------------

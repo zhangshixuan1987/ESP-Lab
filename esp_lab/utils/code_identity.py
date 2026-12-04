@@ -85,6 +85,31 @@ def _module_constant_source(module: types.ModuleType, name: str) -> str | None:
     return None
 
 
+def _imported_constant(module: types.ModuleType, name: str) -> tuple[types.ModuleType, str] | None:
+    """Return ``(source module, name)`` when ``module`` gets ``name`` from a
+    top-level ``from ... import``, so the constant is hashed where it is defined."""
+    try:
+        tree = ast.parse(inspect.getsource(module))
+    except (OSError, TypeError):
+        return None
+    for node in tree.body:
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        for alias in node.names:
+            if (alias.asname or alias.name) != name:
+                continue
+            try:
+                target = importlib.util.resolve_name(
+                    "." * node.level + (node.module or ""), module.__package__ or module.__name__
+                ) if node.level else node.module
+                source = importlib.import_module(target)
+            except ImportError:
+                return None
+            if not isinstance(getattr(source, alias.name, None), types.ModuleType):
+                return source, alias.name
+    return None
+
+
 def _dependencies(tree: ast.AST, namespace: dict[str, Any], module: types.ModuleType):
     """Yield the project functions, classes and ``(module, name)`` constants ``tree`` uses."""
     for node in ast.walk(tree):
@@ -128,6 +153,11 @@ def code_digest(objects: Iterable[Any], *, length: int = 64) -> str:
             if const is not None:
                 parts[key] = _normalized(const)
                 stack.extend(_dependencies(ast.parse(textwrap.dedent(const)), vars(owner), owner))
+            else:
+                origin = _imported_constant(owner, name)
+                if origin is not None and _in_project(origin[0].__name__):
+                    parts[key] = f"imported from {origin[0].__name__}.{origin[1]}"
+                    stack.append(origin)
             continue
         obj = inspect.unwrap(item)
         module = sys.modules.get(getattr(obj, "__module__", None) or "")
