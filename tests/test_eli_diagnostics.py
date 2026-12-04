@@ -358,6 +358,22 @@ def test_ensure_eli_inputs_rebuilds_outdated_sst_preparation(tmp_path):
     assert commands[0][commands[0].index("--sources") + 1] == "obs"
 
 
+def test_ensure_eli_inputs_rebuilds_indices_built_with_another_climatology(tmp_path):
+    from esp_lab.utils.sst_utils import SST_PREPROCESSING_VERSION
+
+    kwargs = _eli_input_kwargs(tmp_path)
+    current = {"sst_preprocessing_version": SST_PREPROCESSING_VERSION}
+    for path in _all_paths(kwargs):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        xr.Dataset(attrs=current).to_netcdf(path)  # no recorded climatology: the default
+    assert eli_diagnostics.ensure_eli_inputs(runner=lambda *a, **k: None, **kwargs) == []
+
+    commands = eli_diagnostics.ensure_eli_inputs(
+        runner=lambda *a, **k: None, **{**kwargs, "climatology_years": (1991, 2020)}
+    )
+    assert commands and commands[0][commands[0].index("--sources") + 1] == "obs"
+
+
 def test_ensure_eli_inputs_smyle_and_nino34_commands(tmp_path):
     kwargs = _eli_input_kwargs(
         tmp_path,

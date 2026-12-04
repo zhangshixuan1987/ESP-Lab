@@ -252,10 +252,28 @@ def test_derived_model_indices_preserve_missing_final_season():
 def test_output_cache_tracks_sst_preprocessing_and_land_mask(tmp_path):
     path = tmp_path / "index.nc"
     dataset = xr.Dataset({"sst": xr.DataArray([1.0], dims="time")})
-    MODULE._safe_to_netcdf(dataset, path, sst_land_mask=True)
+    MODULE._safe_to_netcdf(dataset, path, sst_land_mask=True, climatology=(1981, 2010))
 
-    assert MODULE._output_is_current(path, SimpleNamespace(sst_land_mask=True))
-    assert not MODULE._output_is_current(path, SimpleNamespace(sst_land_mask=False))
+    assert MODULE._output_is_current(path, SimpleNamespace(sst_land_mask=True, climy0=1981, climy1=2010))
+    assert not MODULE._output_is_current(path, SimpleNamespace(sst_land_mask=False, climy0=1981, climy1=2010))
+
+
+def test_output_cache_tracks_climatology_years(tmp_path):
+    path = tmp_path / "index.nc"
+    dataset = xr.Dataset({"sst": xr.DataArray([1.0], dims="time")})
+    MODULE._safe_to_netcdf(dataset, path, sst_land_mask=True, climatology=(1991, 2020))
+    args = SimpleNamespace(sst_land_mask=True, climy0=1991, climy1=2020)
+    assert MODULE._output_is_current(path, args)
+    assert not MODULE._output_is_current(path, SimpleNamespace(**{**vars(args), "climy0": 1981, "climy1": 2010}))
+
+    # Files written before the climatology was recorded used the default period.
+    with xr.open_dataset(path) as stored:
+        legacy = stored.load()
+    for key in ("climatology_year_start", "climatology_year_end"):
+        del legacy.attrs[key]
+    legacy.to_netcdf(path)
+    assert MODULE._output_is_current(path, SimpleNamespace(**{**vars(args), "climy0": 1981, "climy1": 2010}))
+    assert not MODULE._output_is_current(path, args)
 
 
 def test_output_cache_rejects_all_missing_roni(tmp_path):
@@ -550,3 +568,21 @@ def test_case_init_month_coverage(capsys):
     ns['E3SM_CASES'] = {'full': {'init_years_by_month': {5: None}}}
     with pytest.raises(ValueError, match=r'No E3SM case covers init_months \[2, 8, 11\]'):
         exec('#' + block, ns)
+
+
+def test_tni_standardizes_forecasts_with_one_sigma_like_observations():
+    from esp_lab.diagnostics.sst_index import compute_model_std
+
+    rng = np.random.default_rng(0)
+    years, leads = np.arange(1981, 2011), np.arange(1, 5)
+    scale = np.array([1.0, 2.0, 0.5, 1.5])  # variance differs by lead (target month)
+    anomaly = xr.DataArray(rng.standard_normal((30, 4, 3)) * scale[None, :, None],
+                           dims=("Y", "L", "M"), coords={"Y": years, "L": leads})
+    time = xr.DataArray([[cftime.DatetimeNoLeap(y, 5 + l, 15) for l in leads] for y in years],
+                        dims=("Y", "L"), coords={"Y": years, "L": leads})
+
+    standardized = compute_model_std(anomaly, time, 1981, 2010)
+    np.testing.assert_allclose(float(standardized.std(("Y", "L", "M"))), 1.0, rtol=1e-6)
+    # Relative amplitudes across leads are kept, as observations keep them across months.
+    per_lead = standardized.std(("Y", "M"))
+    assert float(per_lead.sel(L=2) / per_lead.sel(L=3)) > 3

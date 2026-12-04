@@ -46,6 +46,7 @@ from esp_lab.diagnostics import (
 )
 from esp_lab.diagnostics.regional import compute_weights, compute_regional_mean
 from esp_lab.diagnostics.sst_index import (
+    DERIVED_INDEX_STANDARDIZATION_VERSION,
     REGIONS,
     VALID_REGIONS,
     compute_eli_latlon_sst,
@@ -237,6 +238,7 @@ def _safe_to_netcdf(
     encoding: dict | None = None,
     *,
     sst_land_mask: bool,
+    climatology: tuple[int, int] = (DEFAULT_CLIMATOLOGY_START_YEAR, DEFAULT_CLIMATOLOGY_END_YEAR),
 ) -> None:
     """Write NetCDF through a temporary file to avoid corrupted cache files."""
     path = Path(path)
@@ -246,12 +248,32 @@ def _safe_to_netcdf(
         sst_index_output_version=SST_INDEX_OUTPUT_VERSION,
         sst_preprocessing_version=SST_PREPROCESSING_VERSION,
         sst_land_mask=str(bool(sst_land_mask)).lower(),
+        climatology_year_start=int(climatology[0]),
+        climatology_year_end=int(climatology[1]),
     )
+    if _is_tni_or_roni(path):
+        ds.attrs["derived_index_standardization_version"] = DERIVED_INDEX_STANDARDIZATION_VERSION
     tmp_path = path.with_suffix(".nc.tmp")
     if tmp_path.exists():
         tmp_path.unlink()
     ds.to_netcdf(tmp_path, encoding=encoding)
     os.replace(tmp_path, path)
+
+
+def _is_tni_or_roni(path: Path | str) -> bool:
+    return any(f"_{index}SST_" in Path(path).name for index in ("TNI", "RONI"))
+
+
+def _climatology_matches(attrs, args: argparse.Namespace) -> bool:
+    """Anomaly indices depend on the climatology; files written before it was
+    recorded used the default period."""
+    requested = (
+        int(getattr(args, "climy0", DEFAULT_CLIMATOLOGY_START_YEAR)),
+        int(getattr(args, "climy1", DEFAULT_CLIMATOLOGY_END_YEAR)),
+    )
+    if "climatology_year_start" not in attrs:
+        return requested == (DEFAULT_CLIMATOLOGY_START_YEAR, DEFAULT_CLIMATOLOGY_END_YEAR)
+    return (int(attrs["climatology_year_start"]), int(attrs["climatology_year_end"])) == requested
 
 
 def _output_is_current(path: Path, args: argparse.Namespace) -> bool:
@@ -268,7 +290,11 @@ def _output_is_current(path: Path, args: argparse.Namespace) -> bool:
                 and dataset.attrs.get("sst_land_mask")
                 == str(bool(args.sst_land_mask)).lower()
             )
-            if not metadata_current:
+            if not metadata_current or not _climatology_matches(dataset.attrs, args):
+                return False
+            if _is_tni_or_roni(path) and dataset.attrs.get(
+                "derived_index_standardization_version"
+            ) != DERIVED_INDEX_STANDARDIZATION_VERSION:
                 return False
             # Use the same content contract as downstream orchestration so
             # auto mode actually replaces invalid, correctly versioned files.
@@ -473,7 +499,7 @@ def process_e3sm(args: argparse.Namespace) -> None:
                         "source_grid": f"regridded 180x360_aave {source_field}",
                         "source_field": source_field,
                     })
-                    _safe_to_netcdf(ds_out_mon, outfile_mon, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask)
+                    _safe_to_netcdf(ds_out_mon, outfile_mon, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                     LOG.info(f"Saved E3SM monthly ELI: {outfile_mon}")
 
                 outfile_seas = outdir / sst_index_filename(file_prefix, m, (init_years[m][0], init_years[m][-1]), args.e3sm_nens, args.nlead, seasonal=True)
@@ -487,7 +513,7 @@ def process_e3sm(args: argparse.Namespace) -> None:
                         "source_grid": f"regridded 180x360_aave {source_field}",
                         "source_field": source_field,
                     })
-                    _safe_to_netcdf(ds_out_seas, outfile_seas, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask)
+                    _safe_to_netcdf(ds_out_seas, outfile_seas, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                     LOG.info(f"Saved E3SM seasonal ELI: {outfile_seas}")
                 continue
 
@@ -509,7 +535,7 @@ def process_e3sm(args: argparse.Namespace) -> None:
                     })
                 if r in REGIONS:
                     ds_out_mon["sst"].attrs["lonlat"] = str(REGIONS[r]["lonlat"])
-                _safe_to_netcdf(ds_out_mon, outfile_mon, encoding=index_encoding, sst_land_mask=args.sst_land_mask)
+                _safe_to_netcdf(ds_out_mon, outfile_mon, encoding=index_encoding, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                 LOG.info(f"Saved E3SM monthly index for {r}: {outfile_mon}")
 
             outfile_seas = outdir / sst_index_filename(file_prefix, m, (init_years[m][0], init_years[m][-1]), args.e3sm_nens, args.nlead, index=r, field=source_field, seasonal=True)
@@ -530,7 +556,7 @@ def process_e3sm(args: argparse.Namespace) -> None:
                     })
                 if r in REGIONS:
                     ds_out_seas["sst"].attrs["lonlat"] = str(REGIONS[r]["lonlat"])
-                _safe_to_netcdf(ds_out_seas, outfile_seas, encoding=index_encoding, sst_land_mask=args.sst_land_mask)
+                _safe_to_netcdf(ds_out_seas, outfile_seas, encoding=index_encoding, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                 LOG.info(f"Saved E3SM seasonal index for {r}: {outfile_seas}")
 
     if "ELI" in args.regions and getattr(args, "eli_grid", "regridded") in {"native", "both"}:
@@ -679,7 +705,7 @@ def process_obs(args: argparse.Namespace) -> None:
                 ds_seas = all_seas[r].to_dataset()
                 ds_seas["time"] = time_seas
                 ds_seas.attrs["source_grid"] = "HadISST2 lat/lon"
-                _safe_to_netcdf(ds_seas, outfile_seas, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask)
+                _safe_to_netcdf(ds_seas, outfile_seas, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                 LOG.info(f"Saved Obs seasonal ELI: {outfile_seas}")
 
             outfile_mon = outdir / "HadISST2_sst_ELI_mon.nc"
@@ -687,7 +713,7 @@ def process_obs(args: argparse.Namespace) -> None:
                 ds_mon = all_mon[r].to_dataset()
                 ds_mon["time"] = time_mon
                 ds_mon.attrs["source_grid"] = "HadISST2 lat/lon"
-                _safe_to_netcdf(ds_mon, outfile_mon, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask)
+                _safe_to_netcdf(ds_mon, outfile_mon, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                 LOG.info(f"Saved Obs monthly ELI: {outfile_mon}")
             continue
 
@@ -703,7 +729,7 @@ def process_obs(args: argparse.Namespace) -> None:
                 })
             if r in REGIONS:
                 ds_seas["sst"].attrs["lonlat"] = str(REGIONS[r]["lonlat"])
-            _safe_to_netcdf(ds_seas, outfile_seas, sst_land_mask=args.sst_land_mask)
+            _safe_to_netcdf(ds_seas, outfile_seas, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
             LOG.info(f"Saved Obs seasonal index for {r}: {outfile_seas}")
 
         outfile_mon = outdir / f"HadISST2_sst_{r}SST_mon.nc"
@@ -718,7 +744,7 @@ def process_obs(args: argparse.Namespace) -> None:
                 })
             if r in REGIONS:
                 ds_mon["sst"].attrs["lonlat"] = str(REGIONS[r]["lonlat"])
-            _safe_to_netcdf(ds_mon, outfile_mon, sst_land_mask=args.sst_land_mask)
+            _safe_to_netcdf(ds_mon, outfile_mon, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
             LOG.info(f"Saved Obs monthly index for {r}: {outfile_mon}")
 
 
@@ -899,7 +925,7 @@ def process_smyle(args: argparse.Namespace) -> None:
                     ds_idx_mon = all_mon[r].to_dataset()
                     ds_idx_mon["time"] = time_mon
                     ds_idx_mon.attrs["source_grid"] = "CESM-SMYLE regridded TS benchmark"
-                    _safe_to_netcdf(ds_idx_mon, outfile_mon, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask)
+                    _safe_to_netcdf(ds_idx_mon, outfile_mon, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                     LOG.info(f"Saved CESM-SMYLE monthly ELI: {outfile_mon}")
 
                 outfile_seas = smyle_outdir / sst_index_filename("CESM-SMYLE", m, (args.year_start, args.year_end), args.smyle_nens, args.nlead, seasonal=True)
@@ -907,7 +933,7 @@ def process_smyle(args: argparse.Namespace) -> None:
                     ds_idx = all_seas[r].to_dataset()
                     ds_idx["time"] = time_seas
                     ds_idx.attrs["source_grid"] = "CESM-SMYLE regridded TS benchmark"
-                    _safe_to_netcdf(ds_idx, outfile_seas, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask)
+                    _safe_to_netcdf(ds_idx, outfile_seas, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                     LOG.info(f"Saved CESM-SMYLE seasonal ELI: {outfile_seas}")
                 continue
 
@@ -923,7 +949,7 @@ def process_smyle(args: argparse.Namespace) -> None:
                     })
                 if r in REGIONS:
                     ds_idx["sst"].attrs["lonlat"] = str(REGIONS[r]["lonlat"])
-                _safe_to_netcdf(ds_idx, outfile_seas, encoding=smyle_index_encoding, sst_land_mask=args.sst_land_mask)
+                _safe_to_netcdf(ds_idx, outfile_seas, encoding=smyle_index_encoding, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                 LOG.info(f"Saved CESM-SMYLE seasonal index for {r}: {outfile_seas}")
 
             outfile_mon = smyle_outdir / sst_index_filename("CESM-SMYLE", m, (args.year_start, args.year_end), args.smyle_nens, args.nlead, index=r, field="TS")
@@ -938,7 +964,7 @@ def process_smyle(args: argparse.Namespace) -> None:
                     })
                 if r in REGIONS:
                     ds_idx_mon["sst"].attrs["lonlat"] = str(REGIONS[r]["lonlat"])
-                _safe_to_netcdf(ds_idx_mon, outfile_mon, encoding=smyle_index_encoding, sst_land_mask=args.sst_land_mask)
+                _safe_to_netcdf(ds_idx_mon, outfile_mon, encoding=smyle_index_encoding, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                 LOG.info(f"Saved CESM-SMYLE monthly index for {r}: {outfile_mon}")
 
 

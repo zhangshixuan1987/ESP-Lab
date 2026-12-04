@@ -22,6 +22,7 @@ from esp_lab.leadtime_skill_cache import (
 from esp_lab.paths import leadtime_acc_dir
 from esp_lab.utils.unit_conversion import (
     convert_kelvin_to_celsius,
+    convert_ts_to_sst_celsius,
     convert_pa_to_hpa,
     convert_precip_mps_to_mmday,
     no_unit_conversion,

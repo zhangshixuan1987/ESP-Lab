@@ -26,6 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from workflows.modes_of_variability import analysis  # noqa: E402
 from esp_lab.data_access_nmme import NMME_SST_MASK_VERSION  # noqa: E402
+from esp_lab.diagnostics.sst_index import DERIVED_INDEX_STANDARDIZATION_VERSION  # noqa: E402
 from workflows.modes_of_variability.cross_source import (  # noqa: E402
     NMME_SST_TROPICAL_BAND,
     build_nmme_model_sst_indices,
@@ -47,6 +48,7 @@ def process(args: argparse.Namespace, init_month: int) -> Path:
         "requested_clim_start_year": int(args.clim_years[0]),
         "requested_clim_end_year": int(args.clim_years[1]),
         "requested_monthly_nlead": int(args.monthly_nlead),
+        "derived_index_standardization_version": DERIVED_INDEX_STANDARDIZATION_VERSION,
     }
     if path.is_file() and not args.force:
         with xr.open_dataset(path) as existing:

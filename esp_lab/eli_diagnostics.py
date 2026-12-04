@@ -356,16 +356,28 @@ def ensure_eli_inputs(
     diag_root = Path(diag_root)
 
     from esp_lab.utils.sst_utils import SST_PREPROCESSING_VERSION
+    from esp_lab.diagnostics.config import (
+        DEFAULT_CLIMATOLOGY_END_YEAR,
+        DEFAULT_CLIMATOLOGY_START_YEAR,
+    )
 
     def outdated(path: Path) -> bool:
         # Files from run_process_sst_index.py record the SST preparation (land
-        # mask) they used; an older version is rebuilt like a missing file.
+        # mask) and climatology they used; others are rebuilt like a missing file.
         try:
             with xr.open_dataset(path, decode_times=False) as dataset:
-                version = dataset.attrs.get("sst_preprocessing_version")
+                attrs = dict(dataset.attrs)
         except Exception:
             return False  # unreadable files are reported where they are loaded
-        return version is not None and int(version) != int(SST_PREPROCESSING_VERSION)
+        version = attrs.get("sst_preprocessing_version")
+        if version is not None and int(version) != int(SST_PREPROCESSING_VERSION):
+            return True
+        requested = tuple(int(year) for year in climatology_years)
+        if "climatology_year_start" in attrs:
+            recorded = (int(attrs["climatology_year_start"]), int(attrs["climatology_year_end"]))
+        else:  # written before the climatology was recorded: the default period
+            recorded = (DEFAULT_CLIMATOLOGY_START_YEAR, DEFAULT_CLIMATOLOGY_END_YEAR)
+        return recorded != requested
 
     def stale(files: Sequence[Path], *, check_version: bool = True) -> bool:
         if mode == "rebuild":

@@ -30,6 +30,9 @@ HELPER_REGIONS: dict[str, dict[str, object]] = {
     "TropicalMean": {"lonlat": [0.0, 360.0, -20.0, 20.0], "long_name": "Tropical Mean regional mean SST"},
 }
 DERIVED_REGIONS = ["IOD", "TNI", "ONI", "RONI", "ELI"]
+# 2: TNI's standard deviations and RONI's scale factor are pooled over all
+# leads for forecasts, matching observations pooled over all calendar months.
+DERIVED_INDEX_STANDARDIZATION_VERSION = 2
 REGIONS: dict[str, dict[str, object]] = {**BASIC_REGIONS, **HELPER_REGIONS}
 VALID_REGIONS = DERIVED_REGIONS + list(BASIC_REGIONS)
 
@@ -200,7 +203,8 @@ def compute_model_std(
     start = cftime.DatetimeNoLeap(clim_start, 1, 1, 0, 0, 0)
     end = cftime.DatetimeNoLeap(clim_end, 12, 31, 23, 59, 59)
     climatology = anomaly.where((valid_time >= start) & (valid_time <= end))
-    dims_to_reduce = [dim for dim in ["Y", "M"] if dim in anomaly.dims]
+    # Pooled over leads too, as observations are pooled over calendar months.
+    dims_to_reduce = [dim for dim in ["Y", "L", "M"] if dim in anomaly.dims]
     sigma = climatology.std(dim=dims_to_reduce)
     sigma = sigma.where(sigma > 0, 1.0)
     return anomaly / sigma
@@ -302,7 +306,8 @@ def derive_indices_from_anomalies(
             climatology_mask = (time_values >= start) & (time_values <= end)
         else:
             climatology_mask = (nino34[time_dim].dt.year >= clim_start) & (nino34[time_dim].dt.year <= clim_end)
-        dims = [dim for dim in (time_dim, ensemble_dim) if dim and dim in diff_3m.dims]
+        dims = [dim for dim in dict.fromkeys((time_dim, rolling_dim, ensemble_dim))
+                if dim and dim in diff_3m.dims]
         std_nino = nino34_3m.where(climatology_mask).std(dim=dims, skipna=True)
         std_diff = diff_3m.where(climatology_mask).std(dim=dims, skipna=True)
         ratio = (std_nino / std_diff).fillna(1.0).where(std_diff > 0, 1.0)

@@ -56,10 +56,11 @@ def _mpas_ohc_to_jm2(data):
 
 
 def _ts_to_sst_freezing(data):
-    """Surface temperature (K) as an SST stand-in: over sea ice TS is the ice
-    surface temperature (down to -40 C), while SST references such as HadISST2
-    hold sea-ice-covered ocean at -1.8 C; cap TS there the same way."""
-    return data.where(data.isnull() | (data >= 271.35), 271.35)
+    """Surface temperature (K) as an SST stand-in, capped at the sea-ice value
+    as in ``unit_conversion.convert_ts_to_sst_celsius`` (kept in kelvin here)."""
+    from esp_lab.utils.unit_conversion import KELVIN_OFFSET, SEA_ICE_SST_DEGC
+    freezing = KELVIN_OFFSET + SEA_ICE_SST_DEGC
+    return data.where(data.isnull() | (data >= freezing), freezing)
 
 
 # Named model-field conversions applied on the archive grid before regridding

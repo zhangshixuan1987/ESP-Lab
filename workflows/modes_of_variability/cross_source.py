@@ -1342,7 +1342,7 @@ def build_regional_sst_index_product(field_cache: xr.Dataset, *, index: str) -> 
         raise ValueError("SST field cache requires SST_anom and valid_time.")
     if index in DERIVED_SST_INDICES:
         parts = _derived_components(field_cache, index, forecast=True)
-        anomaly = _derived_value(parts, index, "L", ("Y", "M"))
+        anomaly = _derived_value(parts, index, "L", ("Y", "L", "M"))
         method = next(iter(parts.values())).attrs.get("regional_anomaly_method", _SOURCE_SST_ANOMALY_METHOD)
     else:
         anomaly = _forecast_sst_index(field_cache, index=index)

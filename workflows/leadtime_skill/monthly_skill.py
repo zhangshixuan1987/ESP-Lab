@@ -14,6 +14,7 @@ from esp_lab.leadtime_workflow import compute_monthly_skill_lead_range, select_l
 from esp_lab.paths import leadtime_acc_dir
 from esp_lab.utils import regrid_utils as regrid
 from esp_lab.utils.netcdf_utils import atomic_to_netcdf, load_netcdf
+from esp_lab.utils.unit_conversion import conversion_versions
 from esp_lab.utils.filename_utils import source_init_prefix
 
 
@@ -124,12 +125,30 @@ def _grid_names(grid_degrees: float) -> tuple[str, str]:
     return label, "" if degrees == 5.0 else f"_{label}"
 
 
-def _cache_is_current(path: Path, attrs: Mapping[str, object]) -> bool:
+def _cache_is_current(
+    path: Path, attrs: Mapping[str, object], provenance: Mapping[str, str] | None = None,
+) -> bool:
+    """``provenance`` (input data and sampling) is checked when the cache
+    records it; caches written before it was recorded remain usable."""
     expected = {**attrs, "frequency": "monthly", "cache_kind": "monthly_skill_v1"}
     compatible, _ = cache_status(
         path, expected_attrs=expected, required_variables=MONTHLY_SKILL_VARIABLES
     )
-    return compatible
+    if not compatible or not provenance:
+        return compatible
+    with xr.open_dataset(path) as dataset:
+        return all(str(dataset.attrs.get(key, value)) == value for key, value in provenance.items())
+
+
+def _conversion_attrs(*converters) -> dict[str, str]:
+    """Versions of the unit conversions a cache used; added only when a versioned
+    conversion is in use, so caches of other fields stay valid."""
+    versions = conversion_versions(*converters)
+    return {"model_conversion": versions} if versions else {}
+
+
+def _provenance(**values: object) -> dict[str, str]:
+    return {f"input_{key}": str(value) for key, value in values.items()}
 
 
 def _on_grid(data: xr.DataArray, target: xr.Dataset, *, field: str) -> xr.DataArray:
@@ -139,6 +158,12 @@ def _on_grid(data: xr.DataArray, target: xr.Dataset, *, field: str) -> xr.DataAr
         data.to_dataset(name=field), target, method="conservative", periodic=True
     )
     return mapper(data).rename(field)
+
+
+def _observation_source(cfg: Mapping[str, object], observation_root: str | Path) -> str:
+    """Identity of the reference data :func:`_open_reference` reads."""
+    location = cfg.get("obs_path_pattern") or Path(observation_root).resolve()
+    return f"{location}:{cfg['obs_product']}:{cfg['obs_year_start']}-{cfg['obs_year_end']}"
 
 
 def _open_reference(cfg: Mapping[str, object], field: str, observation_root: str | Path) -> xr.Dataset:
@@ -196,10 +221,14 @@ def build_smyle_monthly_skill_caches(
                 climatology_years=climatology_years,
                 reference_product=str(cfg["obs_product"]), reference_variable=obs_name,
                 target_grid=grid_name,
-            )
+            ) | _conversion_attrs(smyle_convert)
             path = _monthly_path(diagnostic_root, "CESM-SMYLE", cache_realm, field,
                                  init_month, int(year_end), grid_token)
-            if not force_compute and _cache_is_current(path, attrs):
+            provenance = _provenance(
+                observation=_observation_source(cfg, observation_root),
+                model=Path(benchmark_dir).resolve(), members=int(nens), nlead=int(nlead),
+            )
+            if not force_compute and _cache_is_current(path, attrs, provenance):
                 print(f"Reusing monthly skill cache: {path}")
                 outputs.append(path)
                 continue
@@ -216,7 +245,7 @@ def build_smyle_monthly_skill_caches(
                 produce_monthly_skill_cache(
                     anomaly, monthly["time"], obs_ready,
                     climatology_years=climatology_years, cache_path=path,
-                    expected_attrs=attrs, force_compute=True,
+                    expected_attrs={**attrs, **provenance}, force_compute=True,
                     lead_start=1, lead_end=int(nlead), detrend=True,
                 ).close()
                 outputs.append(path)
@@ -280,12 +309,17 @@ def build_atmospheric_monthly_skill_caches(
                     climatology_years=climatology_years,
                     reference_product=str(cfg["obs_product"]),
                     reference_variable=obs_name, target_grid=grid_name,
-                )
+                ) | _conversion_attrs(pre_regrid_convert, cfg["model_convert"])
                 path = _monthly_path(
                     diagnostic_root, source_tag, cache_realm, field,
                     init_month, int(year_end), grid_token,
                 )
-                if not force_compute and _cache_is_current(path, attrs):
+                provenance = _provenance(
+                    observation=_observation_source(cfg, observation_root),
+                    model=Path(raw_model_root).resolve() / str(case["case_prefix"]),
+                    members=",".join(members), nlead=int(nlead),
+                )
+                if not force_compute and _cache_is_current(path, attrs, provenance):
                     print(f"Reusing monthly skill cache: {path}")
                     outputs.append(path)
                     continue
@@ -313,7 +347,7 @@ def build_atmospheric_monthly_skill_caches(
                     produce_monthly_skill_cache(
                         anomaly, monthly["time"], obs_ready,
                         climatology_years=climatology_years, cache_path=path,
-                        expected_attrs=attrs, force_compute=True,
+                        expected_attrs={**attrs, **provenance}, force_compute=True,
                         lead_start=1, lead_end=int(nlead), detrend=True,
                     ).close()
                     outputs.append(path)
@@ -389,7 +423,12 @@ def build_land_monthly_skill_caches(
                     diagnostic_root, source_tag, cache_realm, field,
                     init_month, int(year_end),
                 )
-                if not force_compute and _cache_is_current(path, attrs):
+                provenance = _provenance(
+                    observation=reference_config["path"],
+                    model=Path(raw_model_root).resolve() / str(case["case_prefix"]),
+                    members=",".join(members), nlead=int(nlead), depth_range_m=depth_range_m,
+                )
+                if not force_compute and _cache_is_current(path, attrs, provenance):
                     print(f"Reusing monthly skill cache: {path}")
                     outputs.append(path)
                     continue
@@ -416,7 +455,7 @@ def build_land_monthly_skill_caches(
                     produce_monthly_skill_cache(
                         anomaly, monthly["time"], reference,
                         climatology_years=climatology_years, cache_path=path,
-                        expected_attrs=attrs, force_compute=True,
+                        expected_attrs={**attrs, **provenance}, force_compute=True,
                         lead_start=1, lead_end=int(nlead), detrend=True,
                         observations_are_anomalies=bool(reference_config.get("is_anomaly", False)),
                     ).close()

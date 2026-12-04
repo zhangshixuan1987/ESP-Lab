@@ -186,3 +186,19 @@ def test_leads_without_reference_month_are_missing_not_fatal(tmp_path):
     assert np.isnan(skill["corr"].sel(L=2)).all()  # January target
     assert np.isfinite(skill["corr"].sel(L=[1, 3, 4])).all()
     assert skill.attrs["unverifiable_leads"] == "2"
+
+
+def test_monthly_skill_cache_checks_recorded_input_provenance(tmp_path):
+    from workflows.leadtime_skill import monthly_skill as mskill
+
+    attrs = {"field": "TS", "frequency": "monthly", "cache_kind": "monthly_skill_v1"}
+    skill = xr.Dataset({name: ("L", [0.5]) for name in mskill.MONTHLY_SKILL_VARIABLES})
+    legacy, current = tmp_path / "legacy.nc", tmp_path / "current.nc"
+    skill.assign_attrs(attrs).to_netcdf(legacy)
+    provenance = mskill._provenance(observation="ERA5:1979-2019", members="EN00,EN01")
+    skill.assign_attrs({**attrs, **provenance}).to_netcdf(current)
+
+    assert mskill._cache_is_current(legacy, {"field": "TS"}, provenance)  # not recorded yet
+    assert mskill._cache_is_current(current, {"field": "TS"}, provenance)
+    changed = mskill._provenance(observation="ERA5:1979-2024", members="EN00,EN01")
+    assert not mskill._cache_is_current(current, {"field": "TS"}, changed)

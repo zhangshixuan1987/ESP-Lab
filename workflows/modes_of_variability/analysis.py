@@ -53,6 +53,7 @@ from esp_lab import stats
 from esp_lab.utils import calendar_utils as cal
 from esp_lab.utils import regrid_utils as regrid
 from esp_lab.utils import sst_utils
+from esp_lab.utils.unit_conversion import SST_FROM_TS_VERSION, cap_sst_at_sea_ice_value
 
 
 LOG = logging.getLogger(__name__)
@@ -666,6 +667,8 @@ def nmme_field_dataset(
         "long_name",
         "NMME sea level pressure" if field == "PSL" else "NMME sea surface temperature",
     )
+    # close() must reach the member files, which xr.concat does not keep.
+    dataset.set_close(lambda: [member.close() for member in member_datasets])
     return dataset
 
 
@@ -2449,8 +2452,11 @@ def model_field_dataset(
                 / "fixed"
                 / "sftlf.CESM-SMYLE.nc"
             )
+        # Model TS stands in for SST: cap it at the sea-ice value like the
+        # observed SST, before the sanity mask would drop cold ice surfaces.
+        capped = cap_sst_at_sea_ice_value(sst_utils.normalize_sst_to_degc(selected))
         data, _ = sst_utils.prepare_sst(
-            selected,
+            capped,
             apply_land_mask=bool(args.model_sst_land_mask),
             land_mask_path=land_mask_path,
             source=source_id,

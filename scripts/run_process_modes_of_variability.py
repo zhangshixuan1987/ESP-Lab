@@ -32,6 +32,10 @@ from esp_lab.utils.file_lock import exclusive_lock
 
 LOG = logging.getLogger(__name__)
 PRODUCT_CONFIGURATION_SCHEMA = 6
+# Observed product (indexed by "field is PSL") and SST ocean mask that products
+# built before these settings were recorded in signatures used.
+DEFAULT_OBS_IDENTITY = {True: ["ERA5", "psl"], False: ["HadISST2", "sst"]}
+DEFAULT_SST_OCEAN_MASK = [0.5, "110m"]
 
 
 def smyle_benchmark_fingerprints(
@@ -153,6 +157,8 @@ def configuration_signature(
                 modes_analysis.sst_utils.SST_PREPROCESSING_VERSION
             )
             signature["model_sst_land_mask"] = bool(args.model_sst_land_mask)
+            # Products built before the sea-ice cap are rebuilt.
+            signature["model_sst_from_ts"] = modes_analysis.SST_FROM_TS_VERSION
     if include_mode:
         signature["mode"] = str(settings["mode"])
         signature["eof_number"] = int(settings["eof_number"])
@@ -171,6 +177,20 @@ def configuration_signature(
                 getattr(args, "eof_reference_end_year", args.obs_end_year),
             ],
         }
+        # Model indices are projected onto the observed EOF basis, so a change of
+        # observed product must invalidate them too. Defaults are left out of the
+        # signature so caches built before these keys existed stay valid.
+        obs_identity = [str(settings.get("obs_product")), str(settings.get("obs_var"))]
+        if (source != "obs" and "obs_product" in settings
+                and obs_identity != DEFAULT_OBS_IDENTITY[str(settings["field"]) == "PSL"]):
+            signature["eof_reference"]["product"] = obs_identity
+        if str(settings["field"]) != "PSL":
+            ocean_mask = [
+                float(getattr(args, "sst_ocean_mask_min_valid_fraction", 0.5)),
+                str(getattr(args, "sst_ocean_mask_resolution", "110m")),
+            ]
+            if ocean_mask != DEFAULT_SST_OCEAN_MASK:
+                signature["sst_ocean_mask"] = ocean_mask
         signature["regression_confidence"] = getattr(args, "regression_confidence", 0.95)
         if wants_amv_box(source, settings):
             signature["amv_box_definition"] = asdict(modes_analysis.AmvBoxDefinition())

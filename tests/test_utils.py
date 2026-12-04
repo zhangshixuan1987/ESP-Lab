@@ -169,6 +169,52 @@ def test_converts_cell_integrated_kelvin_ohc_to_jm2(tmp_path):
     assert out.attrs["units"] == "J m-2"
 
 
+def test_ohc_uses_the_water_column_under_ice_shelves_and_masks_unusable_boxes(tmp_path):
+    # Box 1: open ocean. Box 2: under an ice shelf whose base is at 300 m.
+    # Box 3: exactly zero (no ocean data). Box 4: grounded land ice.
+    path = tmp_path / "mesh.nc"
+    xr.Dataset({
+        "latCell": ("nCells", np.radians([5.0, 5.0, 5.0, 5.0])),
+        "lonCell": ("nCells", np.radians([5.0, 15.0, 25.0, 35.0])),
+        "areaCell": ("nCells", np.full(4, 1.0e9)),
+        "bottomDepth": ("nCells", [4000.0, 4000.0, 4000.0, 4000.0]),
+        "landIceDraft": (("Time", "nCells"), [[0.0, -300.0, 0.0, 0.0]]),
+        "landIceMask": (("Time", "nCells"), [[0, 0, 0, 1]]),
+    }).to_netcdf(path)
+    rho_cp = SEAWATER_DENSITY * SEAWATER_HEAT_CAPACITY
+    target = 1.0e10
+    mpas = np.array([(target + rho_cp * KELVIN_OFFSET * 700.0) * 1.0e9,
+                     (target + rho_cp * KELVIN_OFFSET * 400.0) * 1.0e9, 0.0, 5.0e20])
+    da = xr.DataArray(mpas[None, :], dims=("lat", "lon"),
+                      coords={"lat": [5.0], "lon": [5.0, 15.0, 25.0, 35.0]})
+
+    out = convert_mpas_ohc_to_jm2(da, mesh_path=path).values[0]
+
+    np.testing.assert_allclose(out[:2], target, rtol=1e-6)
+    assert np.isnan(out[2:]).all()
+
+
+def test_ohc_box_means_follow_the_remap_weights(tmp_path):
+    from esp_lab.utils.unit_conversion import convert_mpas_ohc_to_jm2
+
+    mesh = _mesh(tmp_path / "mesh.nc", lat=[0.5, 0.5], lon=[0.5, 0.5],
+                 area=[1.0e9, 3.0e9], bottom_depth=[4000.0, 200.0])
+    remap = tmp_path / "map.nc"
+    # The destination box takes 75% from cell 1 and 25% from cell 2 (fully covered).
+    xr.Dataset({
+        "row": ("n_s", [1, 1]), "col": ("n_s", [1, 2]), "S": ("n_s", [0.75, 0.25]),
+        "frac_b": ("n_b", [1.0]), "yc_b": ("n_b", [0.5]), "xc_b": ("n_b", [0.5]),
+    }).to_netcdf(remap)
+    area = 0.75 * 1.0e9 + 0.25 * 3.0e9
+    depth = 0.75 * 700.0 + 0.25 * 200.0
+    rho_cp = SEAWATER_DENSITY * SEAWATER_HEAT_CAPACITY
+    da = xr.DataArray([[(2.0e10 + rho_cp * KELVIN_OFFSET * depth) * area]], dims=("lat", "lon"),
+                      coords={"lat": [0.5], "lon": [0.5]})
+
+    out = convert_mpas_ohc_to_jm2(da, mesh_path=mesh, map_path=remap)
+    np.testing.assert_allclose(out.values, 2.0e10, rtol=1e-6)
+
+
 def test_empty_boxes_use_nearest_cell_and_stay_lazy(tmp_path):
     mesh = _mesh(tmp_path / "mesh.nc", lat=[0.5], lon=[0.5], area=[1.0e9], bottom_depth=[5000])
     da = xr.DataArray(np.ones((2, 1, 2)), dims=("time", "lat", "lon"),
@@ -782,3 +828,10 @@ def test_client_failure_closes_partially_started_local_cluster(monkeypatch):
     assert len(clusters) == 1
     assert clusters[0].closed
     assert clusters[0].kwargs["memory_limit"] == "1GB"
+
+
+def test_model_ts_as_sst_is_capped_at_the_sea_ice_value_like_hadisst():
+    from esp_lab.utils.unit_conversion import convert_ts_to_sst_celsius
+
+    ts = xr.DataArray([250.0, 270.0, 280.0, np.nan], dims="x", attrs={"units": "K"})
+    np.testing.assert_allclose(convert_ts_to_sst_celsius(ts), [-1.8, -1.8, 6.85, np.nan])

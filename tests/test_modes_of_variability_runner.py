@@ -769,3 +769,19 @@ def test_single_model_band_survives_a_member_without_qualifying_leads():
     assert result.corr_by_member.sel(member="CanCM4:EN2").isnull().all()
     assert result.corr_by_member.sel(member="CanCM4:EN0").notnull().all()
     assert (result.member_count == 2).all()
+
+
+def test_index_signature_covers_observed_basis_and_ocean_mask_but_keeps_defaults():
+    sst = {**_settings(), "mode": "PDO", "domain_mode": "PDO", "field": "SST",
+           "frequency": "monthly", "obs_product": "HadISST2", "obs_var": "sst"}
+
+    def sig(source, settings, **args):
+        return configuration_signature(source, settings, _args(**args), include_mode=True)
+
+    # Defaults add nothing, so existing caches stay valid.
+    assert "sst_ocean_mask" not in sig("e3sm", sst)
+    assert '"product"' not in sig("e3sm", _settings())
+    # Changing the observed basis or the SST ocean mask invalidates indices.
+    assert sig("e3sm", _settings()) != sig("e3sm", {**_settings(), "obs_product": "JRA55"})
+    assert sig("e3sm", sst) != sig("e3sm", sst, sst_ocean_mask_min_valid_fraction=0.9)
+    assert sig("obs", sst) != sig("obs", sst, sst_ocean_mask_resolution="10m")
