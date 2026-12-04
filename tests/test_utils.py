@@ -692,6 +692,7 @@ def test_prepare_latlon_ds_keeps_existing_longitude_bounds_around_their_centers(
     regrid_utils = pytest.importorskip("esp_lab.utils.regrid_utils")
     data = xr.Dataset(coords={"lat": [-1.0, 1.0], "lon": np.arange(-179.5, 180.0, 1.0)})
     data = data.cf.add_bounds(["lon", "lat"])
+    original = data.copy(deep=True)
 
     out = regrid_utils.prepare_latlon_ds(data)
 
@@ -700,6 +701,8 @@ def test_prepare_latlon_ds_keeps_existing_longitude_bounds_around_their_centers(
     np.testing.assert_allclose(bounds.mean(axis=1), out["lon"])
     np.testing.assert_allclose(bounds[:, 1] - bounds[:, 0], 1.0)
     assert "bounds" not in out["lon_bounds"].attrs
+    xr.testing.assert_identical(data, original)
+    xr.testing.assert_identical(regrid_utils.prepare_latlon_ds(data), out)
 
 
 def test_regridder_rejects_data_on_another_grid():

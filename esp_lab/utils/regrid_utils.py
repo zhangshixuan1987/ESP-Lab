@@ -90,7 +90,7 @@ def _order_latlon(obj, lon_name='lon', lat_name='lat'):
             for name in bound_names:
                 if name in obj.variables and lon_name in obj[name].dims:
                     shifted = (obj[name] + offset).transpose(*obj[name].dims)
-                    obj[name] = obj[name].copy(data=shifted.values)
+                    obj = obj.assign({name: obj[name].copy(data=shifted.values)})
         obj = obj.assign_coords({lon_name: (lon_name, wrapped.values, obj[lon_name].attrs)})
     if np.any(np.diff(obj[lat_name].values) <= 0):
         obj = obj.sortby(lat_name)
