@@ -56,6 +56,7 @@ from esp_lab.diagnostics.ic_io import (
     load_audit_csv,
     open_restart_file,
 )
+from esp_lab.utils.netcdf_utils import atomic_to_netcdf
 
 from .ic_config import build_ic_config, load_config
 
@@ -240,10 +241,13 @@ def run(
             if verbose:
                 print(f"\n  [{date}] {comp} {member}")
 
+            ds_ref = None
             try:
                 ds_ref = open_restart_file(ref_path, chunks=nc_chunks)
                 ds_test = open_restart_file(test_path, chunks=nc_chunks)
             except Exception as exc:
+                if ds_ref is not None:
+                    ds_ref.close()
                 if verbose:
                     print(f"    Cannot open files: {exc}")
                 continue
@@ -326,9 +330,6 @@ def run(
                         "coordinate_ordering": coordinate_ordering,
                         **stats,
                     }
-                    stat_rows.append(stat_row)
-                    all_stat_rows.append(stat_row)
-
                     # Persist each variable immediately so a large component
                     # never accumulates every restart field in memory.
                     diff_da = (da_test - da_ref).rename("signed_difference")
@@ -367,13 +368,17 @@ def run(
                         "grid_signature": grid_signature,
                         "coordinate_ordering": coordinate_ordering,
                     })
-                    diff_ds.to_netcdf(
+                    atomic_to_netcdf(
+                        diff_ds,
                         diff_path,
                         encoding={
                             name: {"zlib": True, "complevel": 2}
                             for name in diff_ds.data_vars
                         },
                     )
+                    # Count the variable only once its difference file is complete.
+                    stat_rows.append(stat_row)
+                    all_stat_rows.append(stat_row)
 
                     if verbose:
                         print(

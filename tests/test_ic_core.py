@@ -626,3 +626,47 @@ def test_campaign_summary_uses_only_active_dates(tmp_path):
     with pytest.warns(UserWarning, match="1 of 3 campaign start dates"):
         stats = _load_all_stats(tmp_path, active)
     assert sorted(stats["start_date"]) == ["1980-05-01-00000", "1981-05-01-00000"]
+
+
+def _member_rows():
+    import pandas as pd
+
+    rows = []
+    for date in ("1980-05-01-00000", "1981-05-01-00000"):
+        for member in ("EN00", "EN01", "EN02"):
+            rows.append({"start_date": date, "component": "atm", "member": member,
+                         "variable": "T", "season": "May", "rmse": 1.0, "nrmse": 0.1,
+                         "mean_diff": 0.5})
+        rows.append({"start_date": date, "component": "ocn", "member": "nomember",
+                     "variable": "SST", "season": "May", "rmse": 2.0, "nrmse": 0.2,
+                     "mean_diff": -0.5})
+    return pd.DataFrame(rows)
+
+
+def test_campaign_summary_counts_each_start_once_for_per_member_components():
+    from workflows.diagnostics.summarize_campaign import _member_mean_per_start
+
+    stats = _member_mean_per_start(_member_rows())
+    agg = aggregate_campaign_stats(stats.to_dict("records"), group_by="component,variable")
+    assert agg.set_index("component")["n_starts"].to_dict() == {"atm": 2, "ocn": 2}
+
+
+def test_rmse_bar_chart_shows_each_variable_once(tmp_path, monkeypatch):
+    import matplotlib.pyplot as plt
+
+    from workflows.diagnostics import plot_component_differences as plots
+
+    drawn = {}
+    real_subplots = plt.subplots
+
+    def subplots(*args, **kwargs):
+        fig, ax = real_subplots(*args, **kwargs)
+        original = ax.barh
+        ax.barh = lambda y, width, **kw: drawn.update(y=list(y)) or original(y, width, **kw)
+        return fig, ax
+
+    monkeypatch.setattr(plots.plt, "subplots", subplots)
+    stats = _member_rows()
+    stats = stats[stats.component == "atm"]
+    plots._rmse_bar_chart(stats, "1980-05-01-00000", "atm", 10, tmp_path / "bar.png")
+    assert drawn["y"] == ["T"]

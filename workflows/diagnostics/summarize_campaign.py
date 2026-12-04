@@ -88,6 +88,14 @@ def _load_all_stats(vs_dir: Path, dates: list[str]) -> pd.DataFrame:
     return stats.reset_index(drop=True)
 
 
+def _member_mean_per_start(stats: pd.DataFrame) -> pd.DataFrame:
+    """One row per start date and variable: average the members of per-member
+    components first, so their members are not counted as separate starts."""
+    keys = [key for key in ("start_date", "component", "variable", "season") if key in stats]
+    numeric = [col for col in stats.select_dtypes("number").columns if col not in keys]
+    return stats.groupby(keys, as_index=False, dropna=False, sort=False)[numeric].mean()
+
+
 def _campaign_heatmap(pivot: pd.DataFrame, title: str, outpath: Path) -> None:
     """Heatmap of mean RMSE: rows = variables, columns = components."""
     if pivot.empty:
@@ -162,6 +170,7 @@ def run(
         )
 
     # Aggregate by component + variable + season
+    all_stats = _member_mean_per_start(all_stats)
     records = all_stats.to_dict(orient="records")
     campaign_df = aggregate_campaign_stats(records, group_by="component,variable,season")
     campaign_df.to_csv(cs_dir / "campaign_stats.csv", index=False)
@@ -192,11 +201,14 @@ def run(
 
     # Cross-variable ranking uses dimensionless NRMSE, never raw RMSE.
     agg_all = aggregate_campaign_stats(records, group_by="component,variable")
-    rank_metric = (
-        "median_nrmse"
-        if "median_nrmse" in agg_all and agg_all["median_nrmse"].notna().any()
-        else "mean_rmse"
-    )
+    rank_metric = "median_nrmse"
+    if rank_metric not in agg_all or not agg_all[rank_metric].notna().any():
+        warnings.warn(
+            "No NRMSE in the variable statistics (rerun Step 3); skipping the "
+            "cross-variable ranking and heatmap, since raw RMSE mixes units.",
+            stacklevel=2,
+        )
+        return campaign_df
     top_vars = agg_all.nlargest(20, rank_metric)
     top_vars.to_csv(cs_dir / "top_variables_by_nrmse.csv", index=False)
 

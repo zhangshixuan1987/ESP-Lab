@@ -8,6 +8,8 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+from esp_lab.utils.netcdf_utils import atomic_to_netcdf
+
 from .inputs import ensure_tracks
 from .track_density import TrackDensityConfig, compute_track_density
 
@@ -331,7 +333,7 @@ def ensure_experiment_diagnostic(
             f"[TC diagnostics] IBTrACS file is unavailable; writing model-only cache: "
             f"{ibtracs_file}"
         )
-    output.parent.mkdir(parents=True, exist_ok=True)
-    dataset.to_netcdf(output)
+    # Atomic, so an interrupted write never leaves a file that later runs reuse.
+    atomic_to_netcdf(dataset, output)
     dataset.close()
     return output, "built"

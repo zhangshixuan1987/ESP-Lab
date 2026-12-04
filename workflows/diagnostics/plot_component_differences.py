@@ -241,7 +241,11 @@ def _rmse_bar_chart(
 ) -> None:
     """Horizontal bar chart of top-N variables by RMSE."""
     rank_metric = "nrmse" if "nrmse" in stat_df else "rmse"
-    top = stat_df.nlargest(top_n, rank_metric)
+    # Per-member components have one row per member: rank each variable once.
+    top = (
+        stat_df.groupby("variable", as_index=False)[rank_metric].median()
+        .nlargest(top_n, rank_metric)
+    )
     fig, ax = plt.subplots(figsize=(7, max(3, len(top) * 0.4)), dpi=FIG_DPI)
     ax.barh(top["variable"], top[rank_metric], color="steelblue", alpha=0.85)
     ax.set_xlabel(rank_metric.upper(), fontsize=FS["label"])
