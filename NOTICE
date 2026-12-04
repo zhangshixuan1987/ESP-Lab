@@ -1,0 +1,18 @@
+ESP-Lab (E3SM S2D edition)
+
+This product includes software developed by the NCAR Xdev Team and the
+CESM Earth System Prediction Working Group (CESM-ESPWG) as ESP-Lab
+(https://github.com/CESM-ESPWG/ESP-Lab).
+Copyright 2022-Onwards NCAR Xdev Team Developers.
+Licensed under the Apache License, Version 2.0.
+
+The E3SM subseasonal-to-decadal (S2D) extensions -- the `workflows/`,
+`jupyter/`, `scripts/` and `external/` directories, the new modules under
+`esp_lab/`, and the changes to the original modules -- were developed for the
+Energy Exascale Earth System Model (E3SM) project
+(https://github.com/E3SM-Project/ESP-Lab).
+Copyright 2024-Onwards [COPYRIGHT HOLDER TO BE DETERMINED].
+Licensed under the Apache License, Version 2.0.
+
+The changes to the original ESP-Lab files are recorded in CHANGELOG.md and in
+the git history of this repository.

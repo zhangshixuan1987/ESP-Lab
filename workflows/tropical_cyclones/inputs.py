@@ -85,14 +85,18 @@ def ensure_tracks(*, repo_root, track_root, cases, members, parsets, settings,
         for _, member, *_ in items:
             for path in track_paths(track_root, case, member, parset):
                 before[path] = (path.stat().st_mtime_ns, path.stat().st_size) if path.exists() else None
+        # Prevent reuse of a partial pair if processing fails or is interrupted.
+        for _, _, _, _, _, receipt in items:
+            receipt.parent.mkdir(parents=True, exist_ok=True)
+            receipt.write_text("null\n")
         runner(cmd, check=True, cwd=str(repo_root))
         for _, member, _, _, identity, receipt in items:
             track, hist = track_paths(track_root, case, member, parset)
             if not track.is_file() or not hist.is_file() or hist.stat().st_size == 0:
                 raise RuntimeError(f"Tracking did not produce a complete output pair: {track}")
-            if all(before[path] == (path.stat().st_mtime_ns, path.stat().st_size)
+            if any(before[path] == (path.stat().st_mtime_ns, path.stat().st_size)
                    for path in (track, hist)):
-                raise RuntimeError(f"Tracking left stale outputs unchanged: {track}")
+                raise RuntimeError(f"Tracking left a stale output unchanged: {track}")
             temporary = receipt.with_name(f".{receipt.name}.{uuid.uuid4().hex}.tmp")
             try:
                 temporary.write_text(json.dumps(identity, sort_keys=True, indent=2) + "\n")

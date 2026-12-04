@@ -87,9 +87,9 @@ except ImportError:
 html_title = 'ESP-Lab'
 
 html_context = {
-    'github_user': 'zhangshixuan1987',
+    'github_user': 'E3SM-Project',
     'github_repo': 'ESP-Lab',
-    'github_version': 'e3sm-esp',
+    'github_version': 'main',
     'doc_path': 'docs',
 }
 html_theme_options = dict(

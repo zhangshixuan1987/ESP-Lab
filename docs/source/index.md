@@ -7,8 +7,8 @@ Browse precomputed diagnostic figures across all forecast leads, initialization 
 
 ## Getting in touch
 
-- If you encounter any errors or problems with **ESP-Lab**, please open an issue at the GitHub [repository](https://github.com/zhangshixuan1987/ESP-Lab/issues).
-- For questions, visit the GitHub project page at [zhangshixuan1987/ESP-Lab](https://github.com/zhangshixuan1987/ESP-Lab).
+- If you encounter any errors or problems with **ESP-Lab**, please open an issue at the GitHub [repository](https://github.com/E3SM-Project/ESP-Lab/issues).
+- For questions, visit the GitHub project page at [E3SM-Project/ESP-Lab](https://github.com/E3SM-Project/ESP-Lab).
 
 ```{toctree}
 ---
@@ -39,7 +39,7 @@ caption: Project Information
 ---
 
 changelog.md
-GitHub Repo <https://github.com/zhangshixuan1987/ESP-Lab>
-Issue Tracker <https://github.com/zhangshixuan1987/ESP-Lab/issues>
+GitHub Repo <https://github.com/E3SM-Project/ESP-Lab>
+Issue Tracker <https://github.com/E3SM-Project/ESP-Lab/issues>
 Upstream CESM-ESPWG Repo <https://github.com/CESM-ESPWG/ESP-Lab>
 ```

@@ -15,6 +15,9 @@
     - [Installation into Existing Conda Environment](#installation-into-existing-conda-environment)
     - [PyPI Package](#pypi-package)
   - [Documentation & Links](#documentation--links)
+  - [Acknowledgments](#acknowledgments)
+  - [Citation](#citation)
+  - [License](#license)
 
 ## Badges
 | CI          |                                                               [![Code Coverage Status][codecov-badge]][codecov-link] |
@@ -32,7 +35,7 @@ Key capabilities include:
 - Statistical verification metrics (deterministic skill, ACC, RMSE, ensemble distributions, and detrending).
 
 ## E3SM S2D Extensions
-This fork extends ESP-Lab to fully support analysis and verification of **E3SM (Energy Exascale Earth System Model)** subseasonal-to-decadal (S2D) hindcasts alongside CESM-SMYLE, NMME, and observational reference benchmarks:
+This edition extends ESP-Lab to fully support analysis and verification of **E3SM (Energy Exascale Earth System Model)** subseasonal-to-decadal (S2D) hindcasts alongside CESM-SMYLE, NMME, and observational reference benchmarks:
 
 - **E3SM Hindcast Workflows**: Native support for E3SM file naming, spatial grids, variable structures, and multi-start initialization cycles (production: May and November; February and August are an option for development).
 - **Multi-Model Intercomparisons**: Standardized diagnostic pipelines evaluating E3SM against CESM-SMYLE, NMME models, and observational datasets (e.g., ERA5, GPCP, HadISST).
@@ -181,7 +184,7 @@ These figures are automatically cataloged by [`8_run_viewer_webpage.ipynb`](jupy
 To install from source and set up a dedicated conda environment:
 
 ```bash
-git clone -b e3sm-esp https://github.com/zhangshixuan1987/ESP-Lab.git
+git clone https://github.com/E3SM-Project/ESP-Lab.git
 cd ESP-Lab
 conda env create --file environment.yml
 conda activate esp-lab
@@ -206,15 +209,28 @@ The `esp-lab` package on PyPI is the upstream CESM ESP-Lab release (1.1.x); it d
 
 ## Documentation & Links
 - **Documentation**: [esp-lab.readthedocs.io](https://esp-lab.readthedocs.io/)
-- **Repository**: [github.com/zhangshixuan1987/ESP-Lab](https://github.com/zhangshixuan1987/ESP-Lab)
-- **Issue Tracker**: [github.com/zhangshixuan1987/ESP-Lab/issues](https://github.com/zhangshixuan1987/ESP-Lab/issues)
+- **Repository**: [github.com/E3SM-Project/ESP-Lab](https://github.com/E3SM-Project/ESP-Lab)
+- **Issue Tracker**: [github.com/E3SM-Project/ESP-Lab/issues](https://github.com/E3SM-Project/ESP-Lab/issues)
 - **Upstream Project**: [CESM-ESPWG/ESP-Lab](https://github.com/CESM-ESPWG/ESP-Lab)
 
-[codecov-badge]: https://img.shields.io/codecov/c/github/zhangshixuan1987/ESP-Lab/e3sm-esp.svg?logo=codecov
-[codecov-link]: https://codecov.io/gh/zhangshixuan1987/ESP-Lab
+## Acknowledgments
+This package builds on [ESP-Lab](https://github.com/CESM-ESPWG/ESP-Lab), developed by the NCAR Xdev Team for the CESM Earth System Prediction Working Group (CESM-ESPWG), principally by Teagan King with utilities from Stephen Yeager. Its original data-access and statistics modules and its packaging, documentation and CI layout are the foundation of this edition, and the CESM-SMYLE benchmark follows Yeager et al. (2022). We thank the ESP-Lab developers for making their work openly available.
+
+The E3SM S2D extensions were developed for the Energy Exascale Earth System Model (E3SM) project, sponsored by the U.S. Department of Energy, Office of Science, Office of Biological and Environmental Research. The NMME cross-source comparison workflow was contributed by Sha Feng.
+
+## Citation
+If you use this package, please cite it using [`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository" button), together with the original [ESP-Lab](https://github.com/CESM-ESPWG/ESP-Lab) and the paper below. The author list in `CITATION.cff` is open: contributors who wish to be included can add themselves in a pull request.
+
+> Yeager, S. G., et al. (2022). The Seasonal-to-Multiyear Large Ensemble (SMYLE) prediction system using the Community Earth System Model version 2. *Geoscientific Model Development*, 15, 6451–6493. https://doi.org/10.5194/gmd-15-6451-2022
+
+## License
+Apache License 2.0; see [`LICENSE`](LICENSE). The original ESP-Lab copyright notice is retained, and [`NOTICE`](NOTICE) records the origin of the code and the copyright for the E3SM extensions.
+
+[codecov-badge]: https://img.shields.io/codecov/c/github/E3SM-Project/ESP-Lab/main.svg?logo=codecov
+[codecov-link]: https://codecov.io/gh/E3SM-Project/ESP-Lab
 [rtd-badge]: https://img.shields.io/readthedocs/esp-lab/latest.svg
 [rtd-link]: https://esp-lab.readthedocs.io/en/latest/?badge=latest
 [pypi-badge]: https://img.shields.io/pypi/v/esp-lab?logo=pypi
 [pypi-link]: https://pypi.org/project/esp-lab/
-[license-badge]: https://img.shields.io/github/license/zhangshixuan1987/ESP-Lab
-[repo-link]: https://github.com/zhangshixuan1987/ESP-Lab
+[license-badge]: https://img.shields.io/github/license/E3SM-Project/ESP-Lab
+[repo-link]: https://github.com/E3SM-Project/ESP-Lab

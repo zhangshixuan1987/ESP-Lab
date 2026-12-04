@@ -1,0 +1,42 @@
+cff-version: 1.2.0
+message: >-
+  If you use this software, please cite it as below, together with the
+  original ESP-Lab package and the SMYLE paper listed under references.
+  The author list is open: contributors who wish to be included can add
+  themselves through a pull request or ask the maintainer.
+# Contributors: add yourself under `authors` (family-names, given-names,
+# optional email, affiliation and orcid) in a pull request.
+title: "ESP-Lab: E3SM subseasonal-to-decadal prediction diagnostics"
+version: 2.0.0
+date-released: 2026-12-03
+license: Apache-2.0
+repository-code: "https://github.com/E3SM-Project/ESP-Lab"
+authors:
+  - family-names: Zhang
+    given-names: Shixuan
+    email: shixuan.zhang@pnnl.gov
+    affiliation: Pacific Northwest National Laboratory
+references:
+  - type: software
+    title: ESP-Lab
+    repository-code: "https://github.com/CESM-ESPWG/ESP-Lab"
+    license: Apache-2.0
+    authors:
+      - family-names: King
+        given-names: Teagan
+      - family-names: Yeager
+        given-names: Stephen
+  - type: article
+    title: >-
+      The Seasonal-to-Multiyear Large Ensemble (SMYLE) prediction system using
+      the Community Earth System Model version 2
+    authors:
+      - family-names: Yeager
+        given-names: Stephen G.
+      - name: "et al."
+    journal: Geoscientific Model Development
+    volume: 15
+    start: 6451
+    end: 6493
+    year: 2022
+    doi: 10.5194/gmd-15-6451-2022

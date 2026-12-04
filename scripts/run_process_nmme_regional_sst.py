@@ -40,15 +40,23 @@ def output_path(outdir: Path, model: str, init_month: int) -> Path:
 
 def process(args: argparse.Namespace, init_month: int) -> Path:
     path = output_path(args.outdir, args.model, init_month)
+    requested = {
+        "requested_archive": str(Path(args.nmme_root).expanduser().resolve()),
+        "requested_start_year": int(args.years[0]),
+        "requested_end_year": int(args.years[1]),
+        "requested_clim_start_year": int(args.clim_years[0]),
+        "requested_clim_end_year": int(args.clim_years[1]),
+        "requested_monthly_nlead": int(args.monthly_nlead),
+    }
     if path.is_file() and not args.force:
         with xr.open_dataset(path) as existing:
             has_eli = "ELI_seas" in existing
             mask_version = existing.attrs.get("nmme_sst_mask_version")
-        if has_eli and mask_version == NMME_SST_MASK_VERSION:
+            settings_match = all(existing.attrs.get(k) == v for k, v in requested.items())
+        if has_eli and mask_version == NMME_SST_MASK_VERSION and settings_match:
             print(f"Reusing {path}")
             return path
-        reason = "no seasonal ELI" if not has_eli else f"SST mask version {mask_version}"
-        print(f"Rebuilding {path} ({reason})")
+        print(f"Rebuilding {path} (incompatible settings, mask version, or missing seasonal ELI)")
     loader_args = argparse.Namespace(
         nmme_root=args.nmme_root, nmme_models=[args.model], nmme_field="sst", nmme_chunks="",
         nmme_sst_land_mask=True, nmme_fixed_dir=args.fixed_dir,
@@ -60,6 +68,7 @@ def process(args: argparse.Namespace, init_month: int) -> Path:
     product = build_nmme_model_sst_indices(
         sst, raw["time"].load(), model=args.model, climatology_years=args.clim_years,
     )
+    product.attrs.update(requested)
     product.attrs.update(
         init_month=str(init_month), archive=str(args.nmme_root),
         nmme_sst_mask_version=NMME_SST_MASK_VERSION,

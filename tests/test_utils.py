@@ -1,4 +1,3 @@
-import errno
 import importlib
 import json
 import multiprocessing
@@ -19,7 +18,7 @@ import xarray as xr
 
 from esp_lab.leadtime_validation import check_remove_drift_sample
 from esp_lab.paths import diagnostic_dir, join_below, leadtime_acc_dir, normalize_root
-from esp_lab.utils import dask_util, file_lock, notebook_resources as lifecycle
+from esp_lab.utils import dask_util, notebook_resources as lifecycle
 from esp_lab.utils.code_identity import code_digest
 from esp_lab.utils.file_lock import exclusive_lock
 from esp_lab.utils.filename_utils import figure_filename, safe_token, source_init_prefix
@@ -354,14 +353,7 @@ def test_figure_filename_validates_max_length(max_length):
 # ------------------------------------------------------------------------
 # file lock
 # ------------------------------------------------------------------------
-def _refuse_flock(monkeypatch):
-    def refuse(handle, operation):
-        raise OSError(524, "Unknown error 524")
-
-    monkeypatch.setattr(file_lock.fcntl, "flock", refuse)
-
-
-def test_flock_path_releases(tmp_path):
+def test_lock_path_releases(tmp_path):
     lock = tmp_path / "a.lock"
     with exclusive_lock(lock):
         assert lock.exists()
@@ -370,16 +362,14 @@ def test_flock_path_releases(tmp_path):
     assert not (tmp_path / "a.lock.d").exists()
 
 
-def test_fallback_creates_and_removes_lock_dir(tmp_path, monkeypatch):
-    _refuse_flock(monkeypatch)
+def test_lock_creates_and_removes_lock_dir(tmp_path):
     lock = tmp_path / "a.lock"
     with exclusive_lock(lock):
         assert (tmp_path / "a.lock.d" / "owner").is_file()
     assert not (tmp_path / "a.lock.d").exists()
 
 
-def test_fallback_times_out_while_held(tmp_path, monkeypatch):
-    _refuse_flock(monkeypatch)
+def test_lock_times_out_while_held(tmp_path):
     lock = tmp_path / "a.lock"
     with exclusive_lock(lock):
         with pytest.raises(TimeoutError):
@@ -387,20 +377,21 @@ def test_fallback_times_out_while_held(tmp_path, monkeypatch):
                 pass
 
 
-def test_fallback_removes_stale_lock_dir(tmp_path, monkeypatch):
-    _refuse_flock(monkeypatch)
+def test_old_lock_dir_requires_manual_cleanup(tmp_path):
     lock_dir = tmp_path / "a.lock.d"
     lock_dir.mkdir()
     (lock_dir / "owner").write_text("dead job\n")
     old = time.time() - 7200
     os.utime(lock_dir, (old, old))
-    with exclusive_lock(tmp_path / "a.lock", timeout=1, stale_after=3600):
-        pass
-    assert not lock_dir.exists()
+    with pytest.raises(TimeoutError, match="verify the owner"):
+        with exclusive_lock(
+            tmp_path / "a.lock", timeout=0.05, stale_after=3600, poll_interval=0.01
+        ):
+            pytest.fail("An old lock must not be taken over")
+    assert (lock_dir / "owner").read_text() == "dead job\n"
 
 
-def test_fallback_releases_after_exception(tmp_path, monkeypatch):
-    _refuse_flock(monkeypatch)
+def test_lock_releases_after_exception(tmp_path):
     lock = tmp_path / "a.lock"
     with pytest.raises(RuntimeError):
         with exclusive_lock(lock):
@@ -408,12 +399,18 @@ def test_fallback_releases_after_exception(tmp_path, monkeypatch):
     assert not (tmp_path / "a.lock.d").exists()
 
 
-def _increment(path, lock, refuse):
-    if refuse:
-        def raise_524(handle, operation):
-            raise OSError(errno.ENOTSUP, "refused")
+def test_live_lock_is_not_taken_over_after_stale_threshold(tmp_path):
+    lock = tmp_path / "a.lock"
+    with exclusive_lock(lock):
+        time.sleep(0.03)
+        with pytest.raises(TimeoutError, match="verify the owner"):
+            with exclusive_lock(lock, timeout=0.05, stale_after=0.01, poll_interval=0.01):
+                pytest.fail("A live lock must not be taken over")
+        assert (tmp_path / "a.lock.d" / "owner").is_file()
+    assert not (tmp_path / "a.lock.d").exists()
 
-        file_lock.fcntl.flock = raise_524
+
+def _increment(path, lock):
     for _ in range(20):
         with exclusive_lock(lock, poll_interval=0.001):
             value = int(path.read_text())
@@ -421,13 +418,12 @@ def _increment(path, lock, refuse):
             path.write_text(str(value + 1))
 
 
-@pytest.mark.parametrize("refuse", [False, True])
-def test_read_modify_write_is_serialized(tmp_path, refuse):
+def test_read_modify_write_is_serialized(tmp_path):
     counter = tmp_path / "counter"
     counter.write_text("0")
     ctx = multiprocessing.get_context("fork")
     workers = [
-        ctx.Process(target=_increment, args=(counter, tmp_path / "c.lock", refuse))
+        ctx.Process(target=_increment, args=(counter, tmp_path / "c.lock"))
         for _ in range(4)
     ]
     for worker in workers:
