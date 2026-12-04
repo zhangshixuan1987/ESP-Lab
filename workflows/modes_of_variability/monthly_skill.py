@@ -99,12 +99,18 @@ def nmme_score_function(
     """Skill function for ``cross_source.nmme_skill``: a model is scored at the
     leads it has (3+ start years) and is NaN beyond them."""
     def score(index: xr.DataArray) -> xr.Dataset:
-        leads = [int(lead) for lead in index.L.values
+        all_leads = [int(lead) for lead in index.L.values]
+        leads = [lead for lead in all_leads
                  if int(index.sel(L=lead).notnull().any("M").sum()) >= 3]
+        if not leads:
+            return xr.Dataset(
+                {metric: ("L", np.full(len(all_leads), np.nan)) for metric in SKILL_METRICS},
+                coords={"L": all_leads},
+            )
         result = lead_skill(index.sel(L=leads), time.sel(L=leads), observation,
                             {lead: cohorts[lead] for lead in leads},
                             climatology=climatology, detrend=detrend)
-        return result.reindex(L=[int(lead) for lead in index.L.values])
+        return result.reindex(L=all_leads)
     return score
 
 

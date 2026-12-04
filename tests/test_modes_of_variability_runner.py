@@ -750,3 +750,22 @@ def test_monthly_skill_scores_every_lead_and_averages():
     average = ms.all_init_average({5: skill, 11: skill})
     assert set(average["a"].data_vars) == {"corr", "rmse"}   # no averaged p value
     np.testing.assert_allclose(average["a"].corr, skill["a"].corr)
+
+
+def test_single_model_band_survives_a_member_without_qualifying_leads():
+    from workflows.modes_of_variability.cross_source import nmme_skill
+
+    time = _time(leads=6)
+    index = _index(time).assign_coords(M=["CanCM4:EN0", "CanCM4:EN1", "CanCM4:EN2"])
+    index[2:, :, 2] = np.nan  # EN2 has only 2 valid starts at every lead
+    cohorts = {lead: list(YEARS) for lead in range(1, 7)}
+    score = ms.nmme_score_function(time, OBS, cohorts, climatology=(1981, 1998), detrend=False)
+
+    empty = score(index.isel(M=[2]))
+    assert list(empty.L.values) == list(range(1, 7))
+    assert bool(empty.corr.isnull().all())
+
+    result = nmme_skill(index, score, model="CanCM4", keep_units=True)
+    assert result.corr_by_member.sel(member="CanCM4:EN2").isnull().all()
+    assert result.corr_by_member.sel(member="CanCM4:EN0").notnull().all()
+    assert (result.member_count == 2).all()
