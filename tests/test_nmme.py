@@ -169,3 +169,28 @@ def test_recenter_removes_each_models_own_mean_over_the_cohort():
 def test_product_paths_follow_the_processor_layout(tmp_path):
     path = render.mode_index_path(tmp_path, "NMME", "PDO", 11)
     assert path == tmp_path / "NMME/modes_variability/modes/pdo/indices/NMME_init11_pdo.nc"
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc to count open files")
+def test_closing_an_nmme_member_releases_its_file(tmp_path):
+    import os
+
+    from workflows.modes_of_variability.analysis import nmme_member_dataset
+
+    member_dir = tmp_path / "MODEL" / "prmsl" / "M001"
+    member_dir.mkdir(parents=True)
+    path = member_dir / "prmsl_MODEL_M001_S198005.nc"
+    xr.Dataset(
+        {"prmsl": (("S", "L", "Y", "X"), np.ones((1, 2, 2, 2)))},
+        coords={"S": ("S", [245.0], {"units": "months since 1960-01-01", "calendar": "360_day"}),
+                "L": [0.5, 1.5], "Y": [0.0, 1.0], "X": [0.0, 1.0]},
+    ).to_netcdf(path)
+
+    def open_files():
+        return sum(os.path.realpath(f"/proc/self/fd/{fd}") == str(path) for fd in os.listdir("/proc/self/fd"))
+
+    member = nmme_member_dataset(member_dir, model="MODEL", member="M001", field="prmsl", chunks={})
+    member["prmsl"].load()
+    assert open_files() == 1
+    member.close()
+    assert open_files() == 0

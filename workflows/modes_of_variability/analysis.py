@@ -529,14 +529,26 @@ def nmme_member_dataset(
     files = sorted(member_dir.glob(f"{field}_{model}_{member}_S*.nc"))
     if not files:
         raise FileNotFoundError(f"No NMME {field!r} files found under {member_dir}")
-    dataset = xr.open_mfdataset(
+    opened = xr.open_mfdataset(
         [str(path) for path in files],
         combine="by_coords",
         decode_times=False,
         chunks=chunks,
     )
-    if "S" not in dataset:
+    if "S" not in opened:
+        opened.close()
         raise ValueError(f"NMME member dataset lacks forecast-start coordinate S: {member_dir}")
+    try:
+        dataset = _prepare_nmme_member(opened, field, model, member, apply_sst_land_mask, fixed_dir)
+    except Exception:
+        opened.close()
+        raise
+    # Derived datasets do not inherit the file handles: close() must reach them.
+    dataset.set_close(opened.close)
+    return dataset
+
+
+def _prepare_nmme_member(dataset, field, model, member, apply_sst_land_mask, fixed_dir):
     dataset = dataset.drop_vars("M", errors="ignore")
     dataset = nmme_access.decode_cf_time(dataset, time_var="S")
     if field == "sst":
