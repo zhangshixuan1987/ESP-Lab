@@ -523,6 +523,31 @@ def test_digest_changes_when_reached_code_changes(digest_of, change):
     assert digest_of(BASE) != digest_of(BASE.replace(*change))
 
 
+DERIVED = """
+FACTOR = 2
+
+def offset():
+    return 1
+
+SCALE = FACTOR * 3
+STEPS = {"shift": offset}
+
+def compute(x):
+    return x * SCALE + STEPS["shift"]()
+"""
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("FACTOR = 2", "FACTOR = 5"),  # a constant another constant is built from
+        ("return 1", "return 4"),  # a function a constant refers to
+    ],
+)
+def test_digest_follows_what_constants_are_built_from(digest_of, change):
+    assert digest_of(DERIVED) != digest_of(DERIVED.replace(*change))
+
+
 # ------------------------------------------------------------------------
 # Runtime contract for conservative xESMF regridding
 # ------------------------------------------------------------------------

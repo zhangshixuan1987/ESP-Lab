@@ -85,18 +85,51 @@ def _module_constant_source(module: types.ModuleType, name: str) -> str | None:
     return None
 
 
+def _dependencies(tree: ast.AST, namespace: dict[str, Any], module: types.ModuleType):
+    """Yield the project functions, classes and ``(module, name)`` constants ``tree`` uses."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            name, owner, value = node.id, module, namespace.get(node.id)
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            base = namespace.get(node.value.id)
+            if not isinstance(base, types.ModuleType):
+                continue
+            name, owner, value = node.attr, base, getattr(base, node.attr, None)
+        else:
+            continue
+        if value is None:
+            continue
+        if inspect.isfunction(value) or inspect.isclass(value):
+            if _in_project(getattr(value, "__module__", None)):
+                yield value
+        elif not isinstance(value, types.ModuleType) and _in_project(owner.__name__):
+            yield owner, name
+
+
 def code_digest(objects: Iterable[Any], *, length: int = 64) -> str:
     """Hash ``objects`` and the project code they reach, ignoring formatting.
 
     ``objects`` are functions or classes. Every name they use that resolves to a
-    project function, class, or module-level constant is included, recursively.
+    project function, class, or module-level constant is included, recursively,
+    and so is everything a constant's assignment uses (``SCALE = BASE * 2``).
     Third-party code (numpy, xarray, ...) is not hashed; pin it through
     algorithm version strings instead.
     """
     parts: dict[str, str] = {}
     stack = list(objects)
     while stack:
-        obj = inspect.unwrap(stack.pop())
+        item = stack.pop()
+        if isinstance(item, tuple):
+            owner, name = item
+            key = f"{owner.__name__}.{name}"
+            if key in parts:
+                continue
+            const = _module_constant_source(owner, name)
+            if const is not None:
+                parts[key] = _normalized(const)
+                stack.extend(_dependencies(ast.parse(textwrap.dedent(const)), vars(owner), owner))
+            continue
+        obj = inspect.unwrap(item)
         module = sys.modules.get(getattr(obj, "__module__", None) or "")
         if module is None or not _in_project(module.__name__):
             continue
@@ -110,27 +143,7 @@ def code_digest(objects: Iterable[Any], *, length: int = 64) -> str:
         parts[key] = _normalized(source)
         tree = ast.parse(textwrap.dedent(source))
         namespace = {**vars(module), **_local_namespace(tree, module)}
-        for node in ast.walk(tree):
-            value, name = None, None
-            if isinstance(node, ast.Name):
-                name = node.id
-                value = namespace.get(name)
-            elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                base = namespace.get(node.value.id)
-                if isinstance(base, types.ModuleType):
-                    name, value = node.attr, getattr(base, node.attr, None)
-                    module_for_const = base
-            if value is None:
-                continue
-            if inspect.isfunction(value) or inspect.isclass(value):
-                if _in_project(getattr(value, "__module__", None)):
-                    stack.append(value)
-            elif not isinstance(value, types.ModuleType) and name:
-                owner = module_for_const if isinstance(node, ast.Attribute) else module
-                if _in_project(owner.__name__):
-                    const = _module_constant_source(owner, name)
-                    if const is not None:
-                        parts[f"{owner.__name__}.{name}"] = _normalized(const)
+        stack.extend(_dependencies(tree, namespace, module))
     payload = "\n".join(f"{key}\n{parts[key]}" for key in sorted(parts))
     return hashlib.sha256(payload.encode()).hexdigest()[:length]
 
