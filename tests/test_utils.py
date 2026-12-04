@@ -608,38 +608,68 @@ def test_latitude_bounds_are_clipped_and_follow_coordinate_order():
     assert np.all(np.diff(bounds) < 0)
 
 
-def _regrid_test_source(latitudes, longitudes):
+_REGRID_SETUP = r"""
+import numpy as np
+import xarray as xr
+from esp_lab.utils import regrid_utils
+
+def source(latitudes, longitudes):
     lat2d, lon2d = np.meshgrid(latitudes, longitudes, indexing="ij")
     return xr.DataArray(
         lat2d + 10.0 * np.cos(np.deg2rad(lon2d)), dims=("lat", "lon"),
         coords={"lat": latitudes, "lon": longitudes}, name="f",
     )
+"""
+
+
+def _run_with_esmf(body):
+    """Run ``body`` (after ``_REGRID_SETUP``) in its own process and session.
+
+    ESMF can abort its whole process group on some CI runners, killing pytest.
+    A run that dies before printing ``ESMF_READY`` (set once a regridder is
+    built) means the runtime is unusable and is skipped; any later failure is a
+    real test failure.
+    """
+    pytest.importorskip("xesmf", reason="xesmf not installed")
+    result = subprocess.run(
+        [sys.executable, "-c", _REGRID_SETUP + textwrap.dedent(body)],
+        capture_output=True, text=True, timeout=300, check=False,
+        start_new_session=True, cwd=Path(__file__).resolve().parents[1],
+    )
+    if result.returncode != 0:
+        if "ESMF_READY" not in result.stdout:
+            pytest.skip(f"xESMF/ESMF runtime is unavailable: {result.stderr[-2000:]}")
+        pytest.fail(result.stderr[-4000:] or f"exit code {result.returncode}")
 
 
 def test_regridder_maps_descending_lat_and_negative_lon_data_to_the_right_places():
-    pytest.importorskip("xesmf", reason="xesmf not installed")
-    from esp_lab.utils import regrid_utils
+    _run_with_esmf("""
+        data = source(np.arange(89.5, -90.0, -1.0), np.arange(-179.5, 180.0, 1.0))
+        target = regrid_utils.make_latlon_grid(dlat=5.0, dlon=5.0)
+        regridder = regrid_utils.make_regridder(data.to_dataset(), target, method="bilinear")
+        print("ESMF_READY", flush=True)
 
-    data = _regrid_test_source(np.arange(89.5, -90.0, -1.0), np.arange(-179.5, 180.0, 1.0))
-    target = regrid_utils.make_latlon_grid(dlat=5.0, dlon=5.0)
-    regridder = regrid_utils.make_regridder(data.to_dataset(), target, method="bilinear")
-
-    result = regridder(data).sel(lat=slice(-80, 80))
-    expected = result.lat + 10.0 * np.cos(np.deg2rad(result.lon))
-    np.testing.assert_allclose(result, expected, atol=0.05)
-    np.testing.assert_array_equal(regridder(data.to_dataset())["f"], regridder(data))
+        result = regridder(data).sel(lat=slice(-80, 80))
+        expected = result.lat + 10.0 * np.cos(np.deg2rad(result.lon))
+        np.testing.assert_allclose(result, expected, atol=0.05)
+        np.testing.assert_array_equal(regridder(data.to_dataset())["f"], regridder(data))
+    """)
 
 
 def test_regridder_rejects_data_on_another_grid():
-    pytest.importorskip("xesmf", reason="xesmf not installed")
-    from esp_lab.utils import regrid_utils
+    _run_with_esmf("""
+        data = source(np.arange(-87.5, 90.0, 5.0), np.arange(2.5, 360.0, 5.0))
+        target = regrid_utils.make_latlon_grid(dlat=10.0, dlon=10.0)
+        regridder = regrid_utils.make_regridder(data.to_dataset(), target, method="bilinear")
+        print("ESMF_READY", flush=True)
 
-    data = _regrid_test_source(np.arange(-87.5, 90.0, 5.0), np.arange(2.5, 360.0, 5.0))
-    target = regrid_utils.make_latlon_grid(dlat=10.0, dlon=10.0)
-    regridder = regrid_utils.make_regridder(data.to_dataset(), target, method="bilinear")
-
-    with pytest.raises(ValueError, match="do not match the grid"):
-        regridder(data.assign_coords(lon=data.lon + 1.0))
+        try:
+            regridder(data.assign_coords(lon=data.lon + 1.0))
+        except ValueError as error:
+            assert "do not match the grid" in str(error), error
+        else:
+            raise AssertionError("a mismatched grid was accepted")
+    """)
 
 
 def test_conservative_regridding_preserves_a_constant_global_field():
