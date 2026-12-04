@@ -607,3 +607,22 @@ class TestICConfig:
         for cs in DEFAULT_COMPONENTS:
             assert cs.name in ("atm", "lnd", "ocn", "ice", "rof", "cpl")
             assert len(cs.file_glob) > 0
+
+
+def test_campaign_summary_uses_only_active_dates(tmp_path):
+    import pandas as pd
+
+    from workflows.diagnostics.summarize_campaign import _load_all_stats
+
+    def write(name, dates):
+        pd.DataFrame({"start_date": dates, "variable": "T", "rmse": 1.0}).to_csv(
+            tmp_path / name, index=False)
+
+    for date in ("1980-05-01-00000", "1981-05-01-00000", "1975-05-01-00000"):
+        write(f"{date}_EN01_atm_stats.csv", [date])
+    write("all_variable_stats.csv", ["1980-05-01-00000"])  # latest run: one date only
+
+    active = ["1980-05-01-00000", "1981-05-01-00000", "1982-05-01-00000"]
+    with pytest.warns(UserWarning, match="1 of 3 campaign start dates"):
+        stats = _load_all_stats(tmp_path, active)
+    assert sorted(stats["start_date"]) == ["1980-05-01-00000", "1981-05-01-00000"]

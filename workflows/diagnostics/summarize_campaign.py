@@ -59,20 +59,33 @@ FONTZ = 11
 FIG_DPI = 150
 
 
-def _load_all_stats(vs_dir: Path) -> pd.DataFrame:
-    """Load and concatenate all per-date variable statistics CSVs."""
-    combined_csv = vs_dir / "all_variable_stats.csv"
-    if combined_csv.exists():
-        return pd.read_csv(combined_csv)
+def _load_all_stats(vs_dir: Path, dates: list[str]) -> pd.DataFrame:
+    """Load the per-date variable statistics of ``dates``.
 
-    # Fallback: scan per-date per-component files
+    Per-date files are the record of every Step 3 run; ``all_variable_stats.csv``
+    holds only the dates of the latest run, so it is used only as a fallback.
+    """
     dfs = []
-    for csv_path in sorted(vs_dir.glob("*_stats.csv")):
-        try:
-            dfs.append(pd.read_csv(csv_path))
-        except Exception as exc:
-            warnings.warn(f"Could not read {csv_path}: {exc}", stacklevel=2)
-    return pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
+    for date in dates:
+        for csv_path in sorted(vs_dir.glob(f"{date}_*_stats.csv")):
+            try:
+                dfs.append(pd.read_csv(csv_path))
+            except Exception as exc:
+                warnings.warn(f"Could not read {csv_path}: {exc}", stacklevel=2)
+    combined_csv = vs_dir / "all_variable_stats.csv"
+    if not dfs and combined_csv.exists():
+        dfs.append(pd.read_csv(combined_csv))
+    stats = pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
+    if stats.empty:
+        return stats
+    stats = stats[stats["start_date"].astype(str).isin(dates)]
+    missing = sorted(set(dates) - set(stats["start_date"].astype(str)))
+    if missing:
+        warnings.warn(
+            f"No variable statistics for {len(missing)} of {len(dates)} campaign start "
+            f"dates (e.g. {missing[0]}); run Step 3 for them.", stacklevel=2,
+        )
+    return stats.reset_index(drop=True)
 
 
 def _campaign_heatmap(pivot: pd.DataFrame, title: str, outpath: Path) -> None:
@@ -135,7 +148,7 @@ def run(
         print("IC Analysis — Step 6: Campaign Summary")
         print("=" * 70)
 
-    all_stats = _load_all_stats(vs_dir)
+    all_stats = _load_all_stats(vs_dir, ic_cfg.active_dates)
     if all_stats.empty:
         warnings.warn(
             "No variable statistics found. Run Step 3 first.", stacklevel=2
