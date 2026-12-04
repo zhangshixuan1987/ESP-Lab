@@ -77,9 +77,21 @@ def is_latlon_grid(ds, lat_name='lat', lon_name='lon'):
 
 
 def _order_latlon(obj, lon_name='lon', lat_name='lat'):
-    """Return ``obj`` with longitude in [0, 360) and both coordinates increasing."""
+    """Return ``obj`` with longitude in [0, 360) and both coordinates increasing.
+
+    Longitude cell bounds are shifted by the same per-cell offset as their
+    centers so they stay aligned through the wrap and the subsequent sort.
+    """
     if (obj[lon_name] < 0).any():
-        obj = obj.assign_coords({lon_name: obj[lon_name] % 360})
+        wrapped = obj[lon_name] % 360
+        if isinstance(obj, xr.Dataset):
+            offset = wrapped - obj[lon_name]
+            bound_names = {obj[lon_name].attrs.get('bounds'), f'{lon_name}_bounds', f'{lon_name}_bnds'}
+            for name in bound_names:
+                if name in obj.variables and lon_name in obj[name].dims:
+                    shifted = (obj[name] + offset).transpose(*obj[name].dims)
+                    obj[name] = obj[name].copy(data=shifted.values)
+        obj = obj.assign_coords({lon_name: (lon_name, wrapped.values, obj[lon_name].attrs)})
     if np.any(np.diff(obj[lat_name].values) <= 0):
         obj = obj.sortby(lat_name)
     if np.any(np.diff(obj[lon_name].values) <= 0):

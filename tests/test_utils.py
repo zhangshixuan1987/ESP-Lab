@@ -688,6 +688,20 @@ def test_regridder_maps_descending_lat_and_negative_lon_data_to_the_right_places
     """)
 
 
+def test_prepare_latlon_ds_keeps_existing_longitude_bounds_around_their_centers():
+    regrid_utils = pytest.importorskip("esp_lab.utils.regrid_utils")
+    data = xr.Dataset(coords={"lat": [-1.0, 1.0], "lon": np.arange(-179.5, 180.0, 1.0)})
+    data = data.cf.add_bounds(["lon", "lat"])
+
+    out = regrid_utils.prepare_latlon_ds(data)
+
+    bounds = out["lon_bounds"].transpose("lon", ...).values
+    assert np.all(np.diff(out["lon"]) > 0)
+    np.testing.assert_allclose(bounds.mean(axis=1), out["lon"])
+    np.testing.assert_allclose(bounds[:, 1] - bounds[:, 0], 1.0)
+    assert "bounds" not in out["lon_bounds"].attrs
+
+
 def test_regridder_rejects_data_on_another_grid():
     _run_with_esmf("""
         data = source(np.arange(-87.5, 90.0, 5.0), np.arange(2.5, 360.0, 5.0))
