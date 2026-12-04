@@ -61,9 +61,15 @@ def map_pcolor_global_subplot(fig, dat, lon, lat, ci, cmin, cmax, titlestr,
               proj = cartopy map projection to use
               labels = True/False (ticks and  labels are plotted if true) 
               showland = True/False (if False, fill over land)
-              grid = ('latlon','camfv','camse','pop')
+              grid = ('latlon','camfv','pop'); unstructured CAM-SE data must be
+                     regridded to a lat-lon grid first
               cmap = color map (only set up for blue2red at the moment)
     """
+    if grid not in ("latlon", "camfv", "pop"):
+        raise ValueError(
+            f"Unsupported grid {grid!r}; use 'latlon', 'camfv' or 'pop' "
+            "(regrid CAM-SE data to a lat-lon grid first)"
+        )
 
     # set up contour levels and color map
     nlevs = int((cmax-cmin)/ci) + 1
@@ -94,16 +100,9 @@ def map_pcolor_global_subplot(fig, dat, lon, lat, ci, cmin, cmax, titlestr,
         dat, lon = add_cyclic_point(dat, coord=lon)
         cntr = ax.pcolormesh(lon, lat, dat, shading='nearest', cmap = cmap, norm=norm, rasterized=True, transform=ccrs.PlateCarree())
         
-    elif grid=="camse":
-        tri, z = get_refined_triang(lon,lat, dat)
-        cntr = ax.tripcolor(tri, z, shading='flat', cmap = cmap, norm=norm,  rasterized=True, transform=ccrs.PlateCarree())
-        
-    elif grid=="pop":
+    else:
         lon, lat, dat = adjust_pop_grid(lon, lat, dat)
         cntr = ax.pcolormesh(lon, lat, dat, shading='nearest', cmap = cmap, norm=norm, rasterized=True, transform=ccrs.PlateCarree())
-        
-    else:
-        raise ValueError('ERROR: unknown grid')
         
 #    ax.set_global()
     return ax,cntr

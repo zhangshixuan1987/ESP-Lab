@@ -269,3 +269,22 @@ def test_blue2red_cmap_is_discrete_with_symmetric_white():
         assert len(whites) == 2 and np.isclose(whites[0], -whites[1])
     # An integer count of boundaries still works for symmetric ranges.
     assert blue2red_cmap(21).N == 20
+
+
+def test_global_map_rejects_unsupported_camse_grid():
+    import matplotlib.pyplot as plt
+    import pytest
+    from cartopy import crs as ccrs
+
+    from esp_lab.utils.mapplot_utils import map_pcolor_global_subplot
+
+    fig = plt.figure()
+    try:
+        with pytest.raises(ValueError, match="Unsupported grid 'camse'"):
+            map_pcolor_global_subplot(
+                fig, np.zeros(4), np.arange(4.0), np.arange(4.0), 0.1, -1.0, 1.0,
+                "", 1, 1, 1, ccrs.PlateCarree(), grid="camse",
+            )
+        assert not fig.axes
+    finally:
+        plt.close(fig)
