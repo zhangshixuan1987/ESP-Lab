@@ -216,12 +216,12 @@ The `esp-lab` package on PyPI is the upstream CESM ESP-Lab release (1.1.x); it d
 ## Acknowledgments
 This package builds on [ESP-Lab](https://github.com/CESM-ESPWG/ESP-Lab), developed by the NCAR Xdev Team for the CESM Earth System Prediction Working Group (CESM-ESPWG), principally by Teagan King with utilities from Stephen Yeager. Its original data-access and statistics modules and its packaging, documentation and CI layout are the foundation of this edition, and the CESM-SMYLE benchmark follows Yeager et al. (2022). We thank the ESP-Lab developers for making their work openly available.
 
+> Yeager, S. G., et al. (2022). The Seasonal-to-Multiyear Large Ensemble (SMYLE) prediction system using the Community Earth System Model version 2. *Geoscientific Model Development*, 15, 6451–6493. https://doi.org/10.5194/gmd-15-6451-2022
+
 The E3SM S2D extensions were developed for the Energy Exascale Earth System Model (E3SM) project, sponsored by the U.S. Department of Energy, Office of Science, Office of Biological and Environmental Research. The NMME cross-source comparison workflow was contributed by Sha Feng.
 
 ## Citation
-If you use this package, please cite it using [`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository" button), together with the original [ESP-Lab](https://github.com/CESM-ESPWG/ESP-Lab) and the paper below. The author list in `CITATION.cff` is open: contributors who wish to be included can add themselves in a pull request.
-
-> Yeager, S. G., et al. (2022). The Seasonal-to-Multiyear Large Ensemble (SMYLE) prediction system using the Community Earth System Model version 2. *Geoscientific Model Development*, 15, 6451–6493. https://doi.org/10.5194/gmd-15-6451-2022
+A citation for the E3SM S2D edition is forthcoming. Please cite the original [ESP-Lab](https://github.com/CESM-ESPWG/ESP-Lab) as well.
 
 ## License
 Apache License 2.0; see [`LICENSE`](LICENSE). The original ESP-Lab copyright notice is retained, and [`NOTICE`](NOTICE) records the origin of the code and the copyright for the E3SM extensions.
