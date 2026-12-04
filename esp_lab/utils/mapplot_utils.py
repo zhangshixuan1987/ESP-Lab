@@ -84,7 +84,7 @@ def map_pcolor_global_subplot(fig, dat, lon, lat, ci, cmin, cmax, titlestr,
     elif (cmap == "blue2red_acc"):
         cmap = mycolors.blue2red_acc_cmap(clevs,cutoff)
     else:
-        cmap = mpl.cm.get_cmap(cmap) if isinstance(cmap, str) else cmap
+        cmap = mpl.colormaps[cmap] if isinstance(cmap, str) else cmap
     
     norm = BoundaryNorm(clevs, ncolors=cmap.N, clip=True)
     ax = fig.add_subplot(nrow,ncol,subplot, projection=proj)
