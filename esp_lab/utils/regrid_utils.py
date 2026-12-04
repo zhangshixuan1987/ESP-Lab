@@ -76,6 +76,17 @@ def is_latlon_grid(ds, lat_name='lat', lon_name='lon'):
     )
 
 
+def _order_latlon(obj, lon_name='lon', lat_name='lat'):
+    """Return ``obj`` with longitude in [0, 360) and both coordinates increasing."""
+    if (obj[lon_name] < 0).any():
+        obj = obj.assign_coords({lon_name: obj[lon_name] % 360})
+    if np.any(np.diff(obj[lat_name].values) <= 0):
+        obj = obj.sortby(lat_name)
+    if np.any(np.diff(obj[lon_name].values) <= 0):
+        obj = obj.sortby(lon_name)
+    return obj
+
+
 def prepare_latlon_ds(ds, lon_name='lon', lat_name='lat', add_bounds_if_missing=True):
     """
     Prepare a structured lat-lon dataset for xESMF:
@@ -87,18 +98,7 @@ def prepare_latlon_ds(ds, lon_name='lon', lat_name='lat', add_bounds_if_missing=
     if not is_latlon_grid(ds, lat_name=lat_name, lon_name=lon_name):
         raise ValueError("Dataset is not a structured 1D lat-lon grid.")
 
-    out = ds
-
-    # normalize longitude to [0, 360)
-    if (out[lon_name] < 0).any():
-        out = out.assign_coords({lon_name: (out[lon_name] % 360)})
-        out = out.sortby(lon_name)
-
-    # ensure monotonic increasing coordinates
-    if np.any(np.diff(out[lat_name].values) <= 0):
-        out = out.sortby(lat_name)
-    if np.any(np.diff(out[lon_name].values) <= 0):
-        out = out.sortby(lon_name)
+    out = _order_latlon(ds, lon_name=lon_name, lat_name=lat_name)
 
     if add_bounds_if_missing:
         if 'lat_bounds' not in out.variables or 'lon_bounds' not in out.variables:
@@ -107,19 +107,50 @@ def prepare_latlon_ds(ds, lon_name='lon', lat_name='lat', add_bounds_if_missing=
     return out
 
 
+class _OrderedRegridder:
+    """xESMF regridder that orders every input like the grid its weights were built on.
+
+    xESMF applies weights by array position, so data in a different latitude or
+    longitude order than the weight grid would be remapped to the wrong places.
+    """
+
+    def __init__(self, regridder, source_grid, lon_name='lon', lat_name='lat'):
+        self._regridder = regridder
+        self._lon_name = lon_name
+        self._lat_name = lat_name
+        self._source_lat = source_grid[lat_name].values
+        self._source_lon = source_grid[lon_name].values
+
+    def __call__(self, data, *args, **kwargs):
+        ordered = _order_latlon(data, lon_name=self._lon_name, lat_name=self._lat_name)
+        lat = ordered[self._lat_name].values
+        lon = ordered[self._lon_name].values
+        if (lat.shape != self._source_lat.shape or lon.shape != self._source_lon.shape
+                or not np.allclose(lat, self._source_lat)
+                or not np.allclose(lon, self._source_lon)):
+            raise ValueError("Input lat/lon do not match the grid the regridder was built on.")
+        return self._regridder(ordered, *args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._regridder, name)
+
+
 def make_regridder(src, dst, method='conservative', periodic=True,
                    reuse_weights=False, filename=None):
     """
     Build an xESMF regridder after preparing structured lat-lon source/destination grids.
+
+    The returned regridder accepts data in its original coordinate order.
     """
     src_ready = prepare_latlon_ds(src)
     dst_ready = prepare_latlon_ds(dst)
 
-    return xe.Regridder(
+    regridder = xe.Regridder(
         src_ready, dst_ready, method,
         periodic=periodic,
         reuse_weights=reuse_weights,
         filename=filename
     )
+    return _OrderedRegridder(regridder, src_ready)
 
 

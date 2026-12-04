@@ -537,6 +537,40 @@ def test_latitude_bounds_are_clipped_and_follow_coordinate_order():
     assert np.all(np.diff(bounds) < 0)
 
 
+def _regrid_test_source(latitudes, longitudes):
+    lat2d, lon2d = np.meshgrid(latitudes, longitudes, indexing="ij")
+    return xr.DataArray(
+        lat2d + 10.0 * np.cos(np.deg2rad(lon2d)), dims=("lat", "lon"),
+        coords={"lat": latitudes, "lon": longitudes}, name="f",
+    )
+
+
+def test_regridder_maps_descending_lat_and_negative_lon_data_to_the_right_places():
+    pytest.importorskip("xesmf", reason="xesmf not installed")
+    from esp_lab.utils import regrid_utils
+
+    data = _regrid_test_source(np.arange(89.5, -90.0, -1.0), np.arange(-179.5, 180.0, 1.0))
+    target = regrid_utils.make_latlon_grid(dlat=5.0, dlon=5.0)
+    regridder = regrid_utils.make_regridder(data.to_dataset(), target, method="bilinear")
+
+    result = regridder(data).sel(lat=slice(-80, 80))
+    expected = result.lat + 10.0 * np.cos(np.deg2rad(result.lon))
+    np.testing.assert_allclose(result, expected, atol=0.05)
+    np.testing.assert_array_equal(regridder(data.to_dataset())["f"], regridder(data))
+
+
+def test_regridder_rejects_data_on_another_grid():
+    pytest.importorskip("xesmf", reason="xesmf not installed")
+    from esp_lab.utils import regrid_utils
+
+    data = _regrid_test_source(np.arange(-87.5, 90.0, 5.0), np.arange(2.5, 360.0, 5.0))
+    target = regrid_utils.make_latlon_grid(dlat=10.0, dlon=10.0)
+    regridder = regrid_utils.make_regridder(data.to_dataset(), target, method="bilinear")
+
+    with pytest.raises(ValueError, match="do not match the grid"):
+        regridder(data.assign_coords(lon=data.lon + 1.0))
+
+
 def test_conservative_regridding_preserves_a_constant_global_field():
     """A conservative remap must preserve a finite spatially constant field."""
     pytest.importorskip("xesmf", reason="xesmf not installed")
