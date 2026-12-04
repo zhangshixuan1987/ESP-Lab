@@ -15,6 +15,7 @@ from scipy import stats as scipy_stats
 
 from esp_lab.leadtime_prepared_cache import grid_token
 from esp_lab import env_paths
+from esp_lab.utils.netcdf_utils import atomic_to_netcdf
 from esp_lab.utils.filename_utils import resolve_year_span_path, sst_index_filename
 
 DEFAULT_DIAG_ROOT = env_paths.s2d_diag_root()
@@ -1340,24 +1341,20 @@ def ensure_teleconnection_dataset(
         for sys_val in metrics_ds["system"].values:
             sys_file = system_telec_path(diag_root, str(sys_val), filename)
             sys_file.parent.mkdir(parents=True, exist_ok=True)
-            sys_tmp = sys_file.parent / f".{sys_file.name}.tmp.nc"
-            metrics_ds.sel(system=[sys_val]).to_netcdf(sys_tmp)
-            sys_tmp.replace(sys_file)
+            atomic_to_netcdf(metrics_ds.sel(system=[sys_val]), sys_file)
 
     obs_vars = [v for v in metrics_ds.data_vars if "observed" in v or v == "downstream_lead"]
     if obs_vars:
         obs_file = observed_telec_path(diag_root, filename)
         obs_file.parent.mkdir(parents=True, exist_ok=True)
-        obs_tmp = obs_file.parent / f".{obs_file.name}.tmp.nc"
-        metrics_ds[obs_vars].isel(system=0).drop_vars("system", errors="ignore").to_netcdf(obs_tmp)
-        obs_tmp.replace(obs_file)
+        atomic_to_netcdf(
+            metrics_ds[obs_vars].isel(system=0).drop_vars("system", errors="ignore"), obs_file
+        )
 
     # Only write to out_file if caller explicitly specified a non-multimodel output_dir (e.g. tests)
     if "multimodel" not in str(output_dir):
         output_dir.mkdir(parents=True, exist_ok=True)
-        tmp = out_file.with_suffix(".tmp.nc")
-        metrics_ds.to_netcdf(tmp)
-        tmp.replace(out_file)
+        atomic_to_netcdf(metrics_ds, out_file)
 
     first_sys_file = (
         system_telec_path(diag_root, systems[0], filename) if systems else out_file
