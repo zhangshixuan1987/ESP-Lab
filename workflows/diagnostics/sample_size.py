@@ -53,6 +53,12 @@ def _best(candidates: list[dict], span: tuple[int, int]) -> dict | None:
     return max(inside, key=lambda c: (c["ny"], -c["rank"])) if inside else None
 
 
+def _read(path, *names):
+    """Load ``names`` from a small prepared file and close it."""
+    with xr.open_dataset(path) as dataset:
+        return tuple(dataset[name].load() for name in names)
+
+
 def _atm_source(info, field, read_roots, init_month):
     rx = re.compile(r"_y(\d{4})-(\d{4})_ny(\d+)_")
     cands = []
@@ -64,15 +70,15 @@ def _atm_source(info, field, read_roots, init_month):
     best = _best(cands, info["years"])
     if best is None:
         return None
-    ds = xr.open_dataset(best["path"])
-    return ds["anomaly"] + ds["climatology"], ds["time"], best["path"]
+    anomaly, climatology, time = _read(best["path"], "anomaly", "climatology", "time")
+    return anomaly + climatology, time, best["path"]
 
 
 def _atm_obs(field, read_roots):
     paths = [p for root in read_roots for p in sorted(
         (root / "observations" / "leadtime_acc" / "prepared_skill" / "atm" / field)
         .glob(f"*_{field}_seasonal_5x5deg_skill_v1.nc"))]
-    return xr.open_dataset(paths[0])["observation"] if paths else None
+    return _read(paths[0], "observation")[0] if paths else None
 
 
 def _sst_source(info, index, read_roots, init_month):
@@ -86,14 +92,13 @@ def _sst_source(info, index, read_roots, init_month):
     best = _best(cands, info["years"])
     if best is None:
         return None
-    ds = xr.open_dataset(best["path"])
-    return ds["sst"], ds["time"], best["path"]
+    return (*_read(best["path"], "sst", "time"), best["path"])
 
 
 def _sst_obs(index, read_roots):
     path = next((p for p in (root / "observations" / "sst_index" / "timeseries" / f"HadISST2_sst_{index}SST_seas.nc"
                              for root in read_roots) if p.is_file()), None)
-    return xr.open_dataset(path)["sst"] if path else None
+    return _read(path, "sst")[0] if path else None
 
 
 def _lnd_source(info, field, read_roots, init_month):
@@ -101,21 +106,21 @@ def _lnd_source(info, field, read_roots, init_month):
     for rank, root in enumerate(read_roots):
         folder = root / info["tag"] / "leadtime_acc" / "prepared_skill" / "lnd" / field
         for p in folder.glob(f"{info['tag']}_init{init_month:02d}_{field}*_seasonal_5x5deg_cell_centered.nc"):
-            attrs = xr.open_dataset(p).attrs
+            with xr.open_dataset(p) as candidate:
+                attrs = dict(candidate.attrs)
             y0, y1 = int(attrs["initialization_year_start"]), int(attrs["initialization_year_end"])
             cands.append(dict(path=p, y0=y0, y1=y1, ny=y1 - y0 + 1, rank=rank))
     best = _best(cands, info["years"])
     if best is None:
         return None
-    ds = xr.open_dataset(best["path"])
-    return ds[field], ds["time"], best["path"]
+    return (*_read(best["path"], field, "time"), best["path"])
 
 
 def _lnd_obs(field, read_roots):
     paths = [p for root in read_roots for p in sorted(
         (root / "observations" / "leadtime_acc" / "prepared_skill" / "lnd" / field)
         .glob(f"*_{field}*_seasonal_5x5deg_cell_centered.nc"))]
-    return xr.open_dataset(paths[0])[field] if paths else None
+    return _read(paths[0], field)[0] if paths else None
 
 
 _LOADERS = {"atm": (_atm_source, _atm_obs), "sst": (_sst_source, _sst_obs), "lnd": (_lnd_source, _lnd_obs)}
@@ -204,7 +209,7 @@ def region_reducers(read_roots: Sequence[Path], atm_regions: Mapping[str, tuple]
     """Reducers per group; the atmosphere uses the E3SM land fraction on the 5x5 grid."""
     destgrid = regrid.make_latlon_grid(dlat=5.0, dlon=5.0)
     sftlf_path = next(p for root in read_roots for p in sorted(root.glob("*/fixed/sftlf.E3SM.nc")))
-    sftlf = xr.open_dataset(sftlf_path)["sftlf"].astype("float64").to_dataset(name="sftlf")
+    sftlf = _read(sftlf_path, "sftlf")[0].astype("float64").to_dataset(name="sftlf")
     landfrac = regrid.make_regridder(sftlf, destgrid, method="conservative", periodic=True)(sftlf["sftlf"]).load()
     return {"atm": make_reducer(atm_regions, landfrac), "lnd": make_reducer(land_regions), "sst": make_reducer({})}
 

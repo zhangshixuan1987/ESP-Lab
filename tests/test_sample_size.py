@@ -282,3 +282,16 @@ def test_plot_curves_writes_one_figure(tmp_path):
 def test_load_inputs_rejects_unknown_groups():
     with pytest.raises(ValueError, match="Unknown groups"):
         ss.load_inputs({"ocn": ["SST"]}, {}, read_roots=[])
+
+
+def test_loaders_close_their_files(tmp_path):
+    folder = tmp_path / "TAG" / "sst_index" / "timeseries"
+    folder.mkdir(parents=True)
+    path = folder / "TAG_init05_TS_y2000-2001_M24_Nino3.4SST_seas.nc"
+    xr.Dataset({"sst": ("Y", [1.0, 2.0]), "time": ("Y", [0.0, 1.0])}).to_netcdf(path)
+
+    sst, _, found = ss._sst_source({"tag": "TAG", "years": (2000, 2001)}, "Nino3.4", [tmp_path], 5)
+
+    assert found == path
+    xr.Dataset({"sst": ("Y", [3.0, 4.0])}).to_netcdf(path, mode="w")
+    np.testing.assert_array_equal(sst, [1.0, 2.0])
