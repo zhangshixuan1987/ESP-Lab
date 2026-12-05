@@ -308,3 +308,20 @@ def test_minimum_years_defaults_follow_the_observational_record():
     config = {"analysis": {"minimum_years": 15, "minimum_years_by_variable": {"TWS": 10}}}
     assert st.minimum_years_for_variable(config, "TWS") == 10
     assert st.minimum_years_for_variable(config, "SST") == 15
+
+
+def test_regression_pvalue_uses_student_t_with_n_minus_two_dof():
+    from scipy import stats
+
+    index = xr.DataArray([-2.0, -1.0, 0.0, 1.0, 2.0], dims="time")
+    field = xr.DataArray([[-1.0], [-1.5], [0.5], [0.0], [2.0]], dims=("time", "lat"),
+                         coords={"lat": [0.0]})
+
+    result = teleconnections.regression_map(
+        field, index, standardize_index=True, alpha=0.05, fdr=False
+    )
+
+    r = float(result["regression_r"])
+    t_value = r * np.sqrt(3.0 / (1.0 - r * r))
+    np.testing.assert_allclose(result["regression_pvalue"], 2.0 * stats.t.sf(abs(t_value), 3))
+    assert int(result["regression_sample_size"]) == 5

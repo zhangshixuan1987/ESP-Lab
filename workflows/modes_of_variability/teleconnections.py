@@ -13,7 +13,8 @@ import xarray as xr
 from scipy import stats
 
 
-TELECONNECTION_SCHEMA = 1
+# 2: regression p-values use Student t with n-2 degrees of freedom.
+TELECONNECTION_SCHEMA = 2
 INDEX_VARIABLES = ("mode_index_projected", "mode_index", "pc", "PC", "index")
 FIELD_VARIABLES = (
     "SST_anom", "PSL_anom", "sst_anom", "psl_anom", "anomaly",
@@ -176,8 +177,11 @@ def regression_map(
         / xr.where(1 - correlation ** 2 > 0, 1 - correlation ** 2, np.nan)
     )
     p_value = xr.apply_ufunc(
-        lambda values: 2.0 * stats.norm.sf(np.abs(values)),
+        lambda values, count: 2.0 * stats.t.sf(
+            np.abs(values), np.where(count > 2, count - 2, np.nan)
+        ),
         t_value,
+        sample_size,
         dask="parallelized",
         output_dtypes=[float],
     )
