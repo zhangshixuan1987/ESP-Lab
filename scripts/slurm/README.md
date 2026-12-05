@@ -99,3 +99,29 @@ salloc --qos=interactive --constraint=cpu --nodes=1 --time=01:00:00 --account=<a
 | `RUN_DIR` | `$SCRATCH/esp_lab_1d/<jobid>` | executed notebooks and per-run logs |
 | `PYTHON` | e3sm_analysis environment | interpreter (needs nbconvert and a `python3` kernel) |
 | `ESP_LAB_FIGURE_ROOT`, `ESP_LAB_S2D_DIAG_ROOT` | production roots | test roots for a trial run |
+
+# All workflow notebooks
+
+`submit_all_workflows.sh` submits every notebook in `jupyter/` for every field,
+mode and index as dependent jobs (one CPU node each), using
+`run_notebook_list.slurm` to run a list of notebooks in parallel with
+`scripts/execute_notebook.py`:
+
+```bash
+cd /path/to/ESP-Lab
+ACCOUNT=<allocation> bash scripts/slurm/submit_all_workflows.sh
+```
+
+| Stage | Notebooks | Starts after |
+|---|---|---|
+| A | `0`, `1a` (atm/ocn/lnd/ice), `3a`, `4a`, `5a`, `6a`, `7a` | — |
+| B | `1b`, `1d`, `2a`, `3b`, `4b` + `4c`, `5b`, `6b`, `7b` | stage A |
+| C | `1c` | `1b` |
+| D | `8` (gallery page) | everything |
+
+Later stages use `afterany`, so a failed run does not hold back the rest. `3b`
+runs Niño3.4 with every teleconnection variable and `4c` ELI with every
+variable; `7a`/`7b` run with `OVERWRITE_OUTPUT=False` so existing TC outputs are
+reused. Run lists, executed notebooks and logs go to `RUN_ROOT` (default
+`$SCRATCH/esp_lab_all/<timestamp>`); `QOS` (default `regular`) and `DRY_RUN=1`
+(write the lists and print the `sbatch` commands only) are optional.
