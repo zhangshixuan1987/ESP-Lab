@@ -28,10 +28,16 @@ def check_remove_drift_sample(
 
     # Y and M must remain intact because the independent reconstruction below
     # averages over those dimensions. Sampling them first invalidates the check.
+    # Other dimensions default to index 0 (L stays whole unless requested) so a
+    # missing or partial sample never loads the full spatial field.
     reduction_dims = {"Y", "M"}
+    requested = {
+        **{dim: 0 for dim in data.dims if dim not in {"Y", "M", "L"}},
+        **sample,
+    }
     point = {
-        dim: min(int(sample.get(dim, 0)), data.sizes[dim] - 1)
-        for dim in sample
+        dim: min(int(index), data.sizes[dim] - 1)
+        for dim, index in requested.items()
         if dim in data.dims and dim not in reduction_dims and data.sizes[dim] > 0
     }
     data_point = data.isel(point)

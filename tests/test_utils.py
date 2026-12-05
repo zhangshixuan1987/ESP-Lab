@@ -119,6 +119,32 @@ def test_sampled_drift_validation_accepts_consistent_anomaly(capsys):
     assert "sample reconstruction PASS" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("sample", [None, {}, {"L": 1}])
+def test_sampled_drift_validation_samples_one_point_by_default(capsys, sample):
+    data = xr.DataArray(
+        np.arange(48.0).reshape(2, 2, 2, 3, 2),
+        dims=("Y", "M", "L", "lat", "lon"),
+        coords={"Y": [2000, 2001], "M": [0, 1], "L": [1, 2]},
+    )
+    verification_time = xr.DataArray(
+        [
+            [cftime.DatetimeNoLeap(2000, 1, 15), cftime.DatetimeNoLeap(2000, 4, 15)],
+            [cftime.DatetimeNoLeap(2001, 1, 15), cftime.DatetimeNoLeap(2001, 4, 15)],
+        ],
+        dims=("Y", "L"),
+        coords={"Y": data.Y, "L": data.L},
+    )
+    climatology = data.mean(("Y", "M"))
+
+    check_remove_drift_sample(
+        data, verification_time, data - climatology, climatology, 2000, 2001,
+        sample=sample, name="test",
+    )
+
+    passed = capsys.readouterr().out
+    assert "'lat': 0" in passed and "'lon': 0" in passed
+
+
 def test_atomic_to_netcdf_computes_dask_data_before_writing(tmp_path):
     import dask.array as da
     import numpy as np
