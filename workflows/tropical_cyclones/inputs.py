@@ -8,6 +8,11 @@ import sys
 import uuid
 from pathlib import Path
 
+from esp_lab.utils.file_lock import exclusive_lock
+
+
+# Tracking a case can take hours; wait for another build of it to finish.
+LOCK_TIMEOUT_SECONDS = 24 * 3600.0
 
 WARM_CORE = {
     "set1": {"wc1": "Z200", "wc2": "Z500", "wc_mag": -16.0},
@@ -46,7 +51,8 @@ def ensure_tracks(*, repo_root, track_root, cases, members, parsets, settings,
     settings = {key: absolute(value) if isinstance(value, Path) else value
                 for key, value in settings.items()}
     report = {"reused": 0, "legacy_reused": 0, "built": 0}
-    pending = []
+    script = Path(repo_root) / "scripts" / "run_process_tc_track_e3sm.py"
+    stale = []
     for parset in parsets:
         options = dict(settings)
         overrides = options.pop("warm_core_overrides", {})
@@ -54,63 +60,71 @@ def ensure_tracks(*, repo_root, track_root, cases, members, parsets, settings,
         options.update(overrides.get(parset, {}))
         identity = json.loads(json.dumps(options, default=str))
         for case in cases:
-            for member in members:
-                track, hist = track_paths(track_root, case, member, parset)
-                receipt = track.with_suffix(".inputs.json")
-                complete = track.is_file() and hist.is_file() and hist.stat().st_size > 0
-                # An empty track can be a valid zero-storm result.
-                compatible = True
-                if receipt.exists():
-                    try:
-                        compatible = json.loads(receipt.read_text()) == identity
-                    except (ValueError, OSError):
-                        compatible = False
-                if mode != "rebuild" and complete and compatible:
-                    report["reused" if receipt.exists() else "legacy_reused"] += 1
-                else:
-                    pending.append((case, member, parset, options, identity, receipt))
-    if mode == "require" and pending:
-        preview = ", ".join(f"{c}/{m}/{p}" for c, m, p, *_ in pending[:5])
-        raise FileNotFoundError(f"{len(pending)} missing or stale TC input pairs: {preview}")
-    script = Path(repo_root) / "scripts" / "run_process_tc_track_e3sm.py"
-    if pending and not script.is_file():
-        raise FileNotFoundError(script)
-    groups = {}
-    for item in pending:
-        groups.setdefault((item[0], item[2]), []).append(item)
-    for (case, parset), items in groups.items():
-        options = items[0][3]
-        selected_members = [item[1] for item in items]
-        cmd = [sys.executable, str(script), "--outdir", str(track_root),
-               "--cases", case, "--members", *selected_members,
-               "--parset", parset, "--force"]
-        for key, value in options.items():
-            cmd.extend(["--" + key.replace("_", "-"), str(value)])
-        print(f"[TC inputs] Processing {case}/{parset}: {len(items)} members", flush=True)
-        before = {}
-        for _, member, *_ in items:
-            for path in track_paths(track_root, case, member, parset):
-                before[path] = (path.stat().st_mtime_ns, path.stat().st_size) if path.exists() else None
-        # Prevent reuse of a partial pair if processing fails or is interrupted.
-        for _, _, _, _, _, receipt in items:
-            receipt.parent.mkdir(parents=True, exist_ok=True)
-            receipt.write_text("null\n")
-        runner(cmd, check=True, cwd=str(repo_root))
-        for _, member, _, _, identity, receipt in items:
-            track, hist = track_paths(track_root, case, member, parset)
-            if not track.is_file() or not hist.is_file() or hist.stat().st_size == 0:
-                raise RuntimeError(f"Tracking did not produce a complete output pair: {track}")
-            if any(before[path] == (path.stat().st_mtime_ns, path.stat().st_size)
-                   for path in (track, hist)):
-                raise RuntimeError(f"Tracking left a stale output unchanged: {track}")
-            temporary = receipt.with_name(f".{receipt.name}.{uuid.uuid4().hex}.tmp")
-            try:
-                temporary.write_text(json.dumps(identity, sort_keys=True, indent=2) + "\n")
-                temporary.replace(receipt)
-            finally:
-                temporary.unlink(missing_ok=True)
-            report["built"] += 1
+            # One lock per CLI group, held from the reuse check through receipt
+            # publication, so concurrent builds cannot pair one run's receipt
+            # with another run's outputs.
+            lock = track_root / case / f".{parset}_tc_inputs.lock"
+            with exclusive_lock(lock, timeout=LOCK_TIMEOUT_SECONDS):
+                pending = []
+                for member in members:
+                    track, hist = track_paths(track_root, case, member, parset)
+                    receipt = track.with_suffix(".inputs.json")
+                    complete = track.is_file() and hist.is_file() and hist.stat().st_size > 0
+                    # An empty track can be a valid zero-storm result.
+                    compatible = True
+                    if receipt.exists():
+                        try:
+                            compatible = json.loads(receipt.read_text()) == identity
+                        except (ValueError, OSError):
+                            compatible = False
+                    if mode != "rebuild" and complete and compatible:
+                        report["reused" if receipt.exists() else "legacy_reused"] += 1
+                    else:
+                        pending.append((member, receipt))
+                if mode == "require":
+                    stale.extend(f"{case}/{member}/{parset}" for member, _ in pending)
+                elif pending:
+                    _build(runner, script, repo_root, track_root, case, parset,
+                           options, identity, pending)
+                    report["built"] += len(pending)
+    if stale:
+        preview = ", ".join(stale[:5])
+        raise FileNotFoundError(f"{len(stale)} missing or stale TC input pairs: {preview}")
     if report["legacy_reused"]:
         print(f"[TC inputs] Reused {report['legacy_reused']} legacy pairs without settings receipts; "
               "use rebuild to enforce the configured tracking thresholds.")
     return report
+
+
+def _build(runner, script, repo_root, track_root, case, parset, options, identity, pending):
+    """Run the tracking CLI for one case/method and publish verified receipts."""
+    if not script.is_file():
+        raise FileNotFoundError(script)
+    members = [member for member, _ in pending]
+    cmd = [sys.executable, str(script), "--outdir", str(track_root),
+           "--cases", case, "--members", *members, "--parset", parset, "--force"]
+    for key, value in options.items():
+        cmd.extend(["--" + key.replace("_", "-"), str(value)])
+    print(f"[TC inputs] Processing {case}/{parset}: {len(members)} members", flush=True)
+    before = {}
+    for member in members:
+        for path in track_paths(track_root, case, member, parset):
+            before[path] = (path.stat().st_mtime_ns, path.stat().st_size) if path.exists() else None
+    # Prevent reuse of a partial pair if processing fails or is interrupted.
+    for _, receipt in pending:
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text("null\n")
+    runner(cmd, check=True, cwd=str(repo_root))
+    for member, receipt in pending:
+        track, hist = track_paths(track_root, case, member, parset)
+        if not track.is_file() or not hist.is_file() or hist.stat().st_size == 0:
+            raise RuntimeError(f"Tracking did not produce a complete output pair: {track}")
+        if any(before[path] == (path.stat().st_mtime_ns, path.stat().st_size)
+               for path in (track, hist)):
+            raise RuntimeError(f"Tracking left a stale output unchanged: {track}")
+        temporary = receipt.with_name(f".{receipt.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            temporary.write_text(json.dumps(identity, sort_keys=True, indent=2) + "\n")
+            temporary.replace(receipt)
+        finally:
+            temporary.unlink(missing_ok=True)

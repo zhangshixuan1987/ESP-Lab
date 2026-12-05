@@ -87,3 +87,17 @@ def test_relative_roots_resolve_against_the_callers_directory(tmp_path, monkeypa
     assert cmd[cmd.index("--outdir") + 1] == str(caller_dir / "outputs")
     assert cmd[cmd.index("--sim-dir") + 1] == str(caller_dir / "sims")
     assert all(path.is_file() for path in track_paths(caller_dir / "outputs", "case", "member", "set1"))
+
+
+def test_build_holds_the_case_lock_until_the_receipt_is_published(tracking_pair):
+    args, track, hist, receipt = tracking_pair
+    lock_dir = args["track_root"] / "case" / ".set1_tc_inputs.lock.d"
+
+    def rebuild(*_args, **_kwargs):
+        assert lock_dir.is_dir()
+        track.write_text("rebuilt track")
+        hist.write_text("rebuilt histogram")
+
+    assert ensure_tracks(**args, mode="rebuild", runner=rebuild)["built"] == 1
+    assert json.loads(receipt.read_text()) == WARM_CORE["set1"]
+    assert not lock_dir.exists()
