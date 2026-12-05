@@ -465,7 +465,8 @@ def prepare_land_inputs(
     ref_path = land_skill.staged_land_input_path(root, cfg["product"], variable, grid_tag, depth_range_m=depth)
     ref_expected = land_input_cache.expected_attrs(
         field=variable, source_kind="reference", source_name=cfg["product"],
-        source_data_identity=raw_identity, **common,
+        source_data_identity=raw_identity,
+        reference_conversion=land_input_cache.reference_conversion(cfg), **common,
     )
     ref_ok, _ = land_input_cache.prepared_cache_status(
         ref_path, ref_expected, grid=grid

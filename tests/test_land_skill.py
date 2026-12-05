@@ -722,3 +722,24 @@ def test_prepared_data_identity_changes_with_contract():
             _expected(source_data_identity="sha256:new")
         )
     )
+
+
+def test_reference_cache_identity_records_scale_offset_and_flag_mask(tmp_path):
+    cfg = {"scale": 1.0, "offset": 0.0, "mask_negative_categorical_flags": True}
+    reference = dict(source_kind="reference", init_month=None, case_prefix="")
+    expected = _expected(
+        **reference, reference_conversion=land_input_cache.reference_conversion(cfg)
+    )
+
+    rescaled = _expected(
+        **reference,
+        reference_conversion=land_input_cache.reference_conversion({**cfg, "scale": 1000.0}),
+    )
+    assert expected["unit_conversion"] != rescaled["unit_conversion"]
+    with pytest.raises(ValueError, match="reference_conversion"):
+        _expected(**reference)
+    with pytest.raises(ValueError, match="differ from the expected"):
+        land_input_cache.prepare_reference_cache(
+            paths=[], cfg={**cfg, "offset": 273.15}, field="H2OSNO", depth_range_m=None,
+            grid=None, expected=expected, output_path=tmp_path / "reference.nc",
+        )

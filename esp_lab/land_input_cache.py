@@ -182,6 +182,17 @@ def raw_source_identity(
     return identity
 
 
+def reference_conversion(cfg: Mapping) -> dict[str, float | bool]:
+    """Return the reference settings that :func:`_load_reference` applies to values."""
+    return {
+        "scale": float(cfg.get("scale", 1.0)),
+        "offset": float(cfg.get("offset", 0.0)),
+        "mask_negative_categorical_flags": bool(
+            cfg.get("mask_negative_categorical_flags", False)
+        ),
+    }
+
+
 def expected_attrs(
     *,
     field: str,
@@ -201,8 +212,14 @@ def expected_attrs(
     case_prefix: str = "",
     depth_range_m: tuple[float, float] | None = None,
     reference_month_policy: str = "all seasonal center months",
+    reference_conversion: Mapping | None = None,
 ) -> dict[str, str | int | float]:
-    """Build the complete compatibility contract for one prepared input."""
+    """Build the complete compatibility contract for one prepared input.
+
+    Reference inputs must pass ``reference_conversion`` (see
+    :func:`reference_conversion`) so a changed scale, offset or flag mask
+    invalidates the cache.
+    """
     field = field.upper()
     if not str(regridding_method).strip():
         raise ValueError("regridding_method must be a non-empty string")
@@ -239,7 +256,11 @@ def expected_attrs(
         if init_month is None or not 1 <= int(init_month) <= 12:
             raise ValueError("model inputs require init_month in 1..12")
         attrs["initialization_month"] = int(init_month)
-    elif source_kind != "reference":
+    elif source_kind == "reference":
+        if reference_conversion is None:
+            raise ValueError("reference inputs require reference_conversion")
+        attrs["unit_conversion"] = canonical_json(dict(reference_conversion))
+    else:
         raise ValueError("source_kind must be 'reference' or 'model'")
     if field == "H2OSOI":
         if depth_range_m is None:
@@ -391,6 +412,11 @@ def prepare_reference_cache(
     write_options: Mapping | None = None,
 ) -> Path:
     """Prepare, validate, and atomically write one reference cache."""
+    if expected.get("unit_conversion") != canonical_json(reference_conversion(cfg)):
+        raise ValueError(
+            "Reference scale/offset/flag settings differ from the expected cache "
+            "attributes; rebuild the expected attributes from the same configuration"
+        )
     source, native = _load_reference(paths, cfg, field, depth_range_m)
     regridder = None
     try:
@@ -503,7 +529,7 @@ def prepare_model_cache(
 
 __all__ = [
     "expected_attrs", "is_target_grid", "prepare_model_cache",
-    "prepare_reference_cache", "prepared_cache_status", "prepared_data_identity",
+    "prepare_reference_cache", "reference_conversion", "prepared_cache_status", "prepared_data_identity",
     "raw_source_identity", "resolve_model_files", "resolve_reference_files",
     "standardize_reference_coordinates", "target_grid", "target_grid_tag",
 ]
