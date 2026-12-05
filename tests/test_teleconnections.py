@@ -625,6 +625,20 @@ def test_system_init_years_follow_case_coverage_and_overrides():
     assert set(zip(skipped.system, skipped.init_month)) == {("E3SM-4DEnVarLnd", 11)}
 
 
+def test_reanalysis_feb_aug_years_come_from_notebook_override():
+    from workflows.diagnostics import sst_teleconnections as telecon
+
+    config = {"inputs": {"initialization_years": (1980, 2018)}, "selection": {}}
+    assert telecon.system_init_years(config, "E3SM-Reanalysis", 2) is None
+    assert telecon.system_init_years(config, "E3SM-Reanalysis", 5) == list(range(1980, 2019))
+
+    feb_aug = [1980, 1982, 1987, 1988, 2015]
+    config["selection"]["init_years_by_system"] = {
+        "E3SM-Reanalysis": {2: feb_aug, 5: None, 8: feb_aug, 11: None}
+    }
+    assert telecon.system_init_years(config, "E3SM-Reanalysis", 8) == feb_aug
+
+
 # ------------------------------------------------------------------------
 # Tests for on-demand teleconnection input preparation orchestration
 # ------------------------------------------------------------------------

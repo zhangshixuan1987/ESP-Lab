@@ -53,7 +53,9 @@ MEMBER_DIMS = ("M", "member", "ensemble")
 # Optional "init_years_by_month" lists the initialization months a system
 # covers and their start years (None = every configured year); a system
 # without it covers every month and year. See system_init_years().
-_REANALYSIS_COVERAGE = {2: range(1980, 2016, 5), 5: None, 8: range(1980, 2016, 5), 11: None}
+# Sparse Reanalysis Feb/Aug start years are supplied by the notebook through
+# config["selection"]["init_years_by_system"]; only May/Nov are defaults here.
+_REANALYSIS_COVERAGE = {5: None, 11: None}
 
 E3SM_CASES: dict[str, dict[str, Any]] = {
     "E3SM-FOSIRL": {
