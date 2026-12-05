@@ -914,3 +914,19 @@ def test_model_ts_as_sst_is_capped_at_the_sea_ice_value_like_hadisst():
 
     ts = xr.DataArray([250.0, 270.0, 280.0, np.nan], dims="x", attrs={"units": "K"})
     np.testing.assert_allclose(convert_ts_to_sst_celsius(ts), [-1.8, -1.8, 6.85, np.nan])
+
+
+def test_calendar_time_set_midmonth_shifts_only_day_one_timestamps():
+    import cftime
+    from esp_lab.utils import calendar_utils
+
+    times = [cftime.DatetimeNoLeap(1980, 1, 1), cftime.DatetimeNoLeap(1980, 1, 31),
+             cftime.DatetimeNoLeap(1980, 7, 1), cftime.DatetimeNoLeap(1980, 6, 30)]
+    ds = xr.Dataset({"foo": ("time", np.arange(4))}, coords={"time": times})
+
+    out = calendar_utils.time_set_midmonth(ds, "time")
+
+    assert list(out.time.values) == [
+        cftime.DatetimeNoLeap(1979, 12, 15), cftime.DatetimeNoLeap(1980, 1, 15),
+        cftime.DatetimeNoLeap(1980, 6, 15), cftime.DatetimeNoLeap(1980, 6, 15),
+    ]

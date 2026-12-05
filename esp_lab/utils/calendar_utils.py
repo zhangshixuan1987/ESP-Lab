@@ -9,16 +9,19 @@ import cf_units
 def time_set_midmonth(ds, time_name, deep=False):
     """
     Return copy of ds with values of ds[time_name] replaced with mid-month
-    values (day=15) rather than end-month values.
-    
+    values (day=15) for the represented month.
+
+    Day-one timestamps mark the end of the previous month and are shifted
+    back one month; other timestamps keep their own month.
+
     Author: S. Yeager
     """
 
-    #ds_out = ds.copy(deep)
     year = ds[time_name].dt.year
     month = ds[time_name].dt.month
-    year = xr.where(month==1,year-1,year)
-    month = xr.where(month==1,12,month-1)
+    shift_back = ds[time_name].dt.day == 1
+    year = xr.where(shift_back & (month == 1), year - 1, year)
+    month = xr.where(shift_back, xr.where(month == 1, 12, month - 1), month)
     nmonths = len(month)
     newtime = [cftime.DatetimeNoLeap(year[i], month[i], 15) for i in range(nmonths)]
     ds[time_name] = newtime
