@@ -101,3 +101,25 @@ def test_build_holds_the_case_lock_until_the_receipt_is_published(tracking_pair)
     assert ensure_tracks(**args, mode="rebuild", runner=rebuild)["built"] == 1
     assert json.loads(receipt.read_text()) == WARM_CORE["set1"]
     assert not lock_dir.exists()
+
+
+def test_diagnostic_cache_is_rebuilt_when_an_output_setting_changes(tmp_path, monkeypatch):
+    from workflows.tropical_cyclones import leadtime_diagnostics as diagnostics
+    from workflows.tropical_cyclones.track_density import TrackDensityConfig
+
+    monkeypatch.setattr(diagnostics, "ensure_tracks", lambda **_kwargs: None)
+    args = dict(
+        case_key="E3SM", spec={"case_prefix": "p", "sim_dir": "s", "stream_tag": "h"},
+        repo_root=tmp_path, track_root=tmp_path, diag_root=tmp_path,
+        year_start=2000, year_end=2000, init_months=[5], members=["EN00"], parset="set1",
+        leads=[1], seasons=["NH_JJASON"], basin_defs={},
+        track_config=TrackDensityConfig(box_grid_size=30.0), track_settings={},
+        ibtracs_file=None,
+    )
+
+    assert diagnostics.ensure_experiment_diagnostic(**args)[1] == "built"
+    assert diagnostics.ensure_experiment_diagnostic(**args, cache_mode="require")[1] == "reused"
+    with pytest.raises(FileNotFoundError, match="stale"):
+        diagnostics.ensure_experiment_diagnostic(**args, point_wind_min=20.0, cache_mode="require")
+    assert diagnostics.ensure_experiment_diagnostic(**args, point_wind_min=20.0)[1] == "built"
+    assert diagnostics.ensure_experiment_diagnostic(**args, input_mode="rebuild")[1] == "built"

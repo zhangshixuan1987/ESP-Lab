@@ -1,6 +1,8 @@
 """Build exact-period tropical-cyclone lead-time diagnostic caches."""
 from __future__ import annotations
 
+from dataclasses import asdict
+import json
 from pathlib import Path
 import re
 
@@ -15,6 +17,27 @@ from .track_density import TrackDensityConfig, compute_track_density
 
 
 VALID_CACHE_MODES = {"auto", "require", "rebuild"}
+CACHE_VERSION = "tc_lead_track_density_v1"
+
+
+def _file_state(path):
+    if path is None:
+        return None
+    path = Path(path)
+    if not path.is_file():
+        return {"path": str(path), "exists": False}
+    stat = path.stat()
+    return {"path": str(path), "mtime_ns": stat.st_mtime_ns, "size": stat.st_size}
+
+
+def _cache_matches(path, identity):
+    if not path.is_file():
+        return False
+    try:
+        with xr.open_dataset(path) as dataset:
+            return dataset.attrs.get("cache_identity_json") == identity
+    except (OSError, ValueError):
+        return False
 
 
 def diagnostic_path(diag_root, case_key, case_prefix, parset, year_start, year_end):
@@ -245,10 +268,22 @@ def ensure_experiment_diagnostic(
     output = diagnostic_path(
         diag_root, case_key, spec["case_prefix"], parset, year_start, year_end
     )
-    if output.is_file() and cache_mode != "rebuild":
+    identity = json.dumps({
+        "version": CACHE_VERSION,
+        "spec": {key: spec.get(key) for key in ("case_prefix", "sim_dir", "stream_tag")},
+        "years": [int(year_start), int(year_end)], "init_months": list(init_months),
+        "members": list(members), "parset": parset, "leads": list(leads),
+        "seasons": list(seasons), "basin_defs": basin_defs,
+        "track_config": asdict(track_config), "track_settings": track_settings,
+        "ibtracs": _file_state(ibtracs_file), "obs_wind_min": obs_wind_min,
+        "obs_time_step_hours": obs_time_step_hours, "point_wind_min": point_wind_min,
+    }, sort_keys=True, default=str)
+    # Rebuilt input tracks must propagate, so they also rebuild the diagnostic.
+    reusable = cache_mode != "rebuild" and input_mode != "rebuild"
+    if reusable and _cache_matches(output, identity):
         return output, "reused"
     if cache_mode == "require":
-        raise FileNotFoundError(f"Missing exact-period TC diagnostic: {output}")
+        raise FileNotFoundError(f"Missing or stale exact-period TC diagnostic: {output}")
 
     years = list(range(int(year_start), int(year_end) + 1))
     cases = [
@@ -333,6 +368,7 @@ def ensure_experiment_diagnostic(
             f"[TC diagnostics] IBTrACS file is unavailable; writing model-only cache: "
             f"{ibtracs_file}"
         )
+    dataset.attrs["cache_identity_json"] = identity
     # Atomic, so an interrupted write never leaves a file that later runs reuse.
     atomic_to_netcdf(dataset, output)
     dataset.close()
