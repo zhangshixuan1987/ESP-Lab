@@ -10,6 +10,7 @@ import xarray as xr
 
 from esp_lab import data_access_e3sm, data_access_obs, land_input_cache, land_skill, stats
 from esp_lab.leadtime_prepared_cache import cache_status
+from esp_lab.leadtime_skill_cache import canonical_json
 from esp_lab.leadtime_workflow import compute_monthly_skill_lead_range, select_lead_range
 from esp_lab.paths import leadtime_acc_dir
 from esp_lab.utils import regrid_utils as regrid
@@ -427,6 +428,10 @@ def build_land_monthly_skill_caches(
                     observation=reference_config["path"],
                     model=Path(raw_model_root).resolve() / str(case["case_prefix"]),
                     members=",".join(members), nlead=int(nlead), depth_range_m=depth_range_m,
+                    reference_conversion=canonical_json(
+                        land_input_cache.reference_conversion(reference_config)
+                    ),
+                    reference_is_anomaly=bool(reference_config.get("is_anomaly", False)),
                 )
                 if not force_compute and _cache_is_current(path, attrs, provenance):
                     print(f"Reusing monthly skill cache: {path}")

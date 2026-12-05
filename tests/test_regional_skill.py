@@ -202,3 +202,36 @@ def test_monthly_skill_cache_checks_recorded_input_provenance(tmp_path):
     assert mskill._cache_is_current(current, {"field": "TS"}, provenance)
     changed = mskill._provenance(observation="ERA5:1979-2024", members="EN00,EN01")
     assert not mskill._cache_is_current(current, {"field": "TS"}, changed)
+
+
+def test_land_monthly_skill_provenance_covers_reference_preprocessing(tmp_path, monkeypatch):
+    from workflows.leadtime_skill import monthly_skill as mskill
+
+    class _Source:
+        def close(self):
+            pass
+
+    checked = []
+    monkeypatch.setattr(mskill, "_load_land_reference", lambda *_a: (_Source(), None))
+    monkeypatch.setattr(mskill, "_on_grid", lambda data, *_a, **_k: data)
+    monkeypatch.setattr(
+        mskill, "_cache_is_current",
+        lambda _path, _attrs, provenance: checked.append(provenance) or True,
+    )
+    reference = {"product": "C3S", "variable": "swe", "path": "/obs/swe_*.nc",
+                 "scale": 1.0, "offset": 0.0, "mask_negative_categorical_flags": True,
+                 "is_anomaly": False}
+
+    def provenance(**changes):
+        mskill.build_land_monthly_skill_caches(
+            field="H2OSNO", source_tags={"E3SM": "tag"},
+            cases={"E3SM": {"cache_tag": "tag", "case_prefix": "p"}},
+            reference_config={**reference, **changes}, diagnostic_root=tmp_path,
+            raw_model_root=tmp_path, year_end=2001, initialization_months=(5,),
+        )
+        return checked.pop()
+
+    baseline = provenance()
+    for change in ({"scale": 1000.0}, {"offset": 1.0},
+                   {"mask_negative_categorical_flags": False}, {"is_anomaly": True}):
+        assert provenance(**change) != baseline, change
