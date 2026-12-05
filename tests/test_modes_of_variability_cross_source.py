@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import xarray as xr
@@ -863,3 +865,36 @@ def test_excluded_models_are_left_out_of_every_automatic_cohort(monkeypatch, tmp
     monkeypatch.setattr(cross_source, "NMME_EXCLUDED_MODELS", {})
     cross_source.load_or_build_nmme_skill(paths, build, inputs=[model_file], settings=settings)
     assert len(calls) == 2
+
+
+def test_nmme_regional_sst_cache_is_rebuilt_when_processing_options_change(tmp_path, monkeypatch):
+    from scripts import run_process_nmme_regional_sst as runner
+
+    args = runner.parse_args(["--model", "M", "--outdir", str(tmp_path)])
+    rebuilds = []
+
+    def fake_load(*_args, **_kwargs):
+        rebuilds.append(True)
+        raise RuntimeError("rebuild started")
+
+    monkeypatch.setattr(runner.analysis, "nmme_field_dataset", fake_load)
+    path = runner.output_path(args.outdir, args.model, 5)
+    path.parent.mkdir(parents=True)
+    xr.Dataset(
+        {"ELI_seas": ("t", [0.0])},
+        attrs={
+            "nmme_sst_mask_version": runner.NMME_SST_MASK_VERSION,
+            "requested_archive": str(Path(args.nmme_root).expanduser().resolve()),
+            "requested_start_year": 1980, "requested_end_year": 2020,
+            "requested_clim_start_year": 1981, "requested_clim_end_year": 2010,
+            "requested_monthly_nlead": 12,
+            "derived_index_standardization_version": runner.DERIVED_INDEX_STANDARDIZATION_VERSION,
+        },
+    ).to_netcdf(path)
+
+    assert runner.process(args, 5) == path and not rebuilds
+    for option in (["--clim-years", "1991", "2020"], ["--years", "1982", "2020"],
+                   ["--monthly-nlead", "6"], ["--nmme-root", str(tmp_path / "other")]):
+        changed = runner.parse_args(["--model", "M", "--outdir", str(tmp_path), *option])
+        with pytest.raises(RuntimeError, match="rebuild started"):
+            runner.process(changed, 5)
