@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from esp_lab import env_paths
+from esp_lab.case_coverage import parse_init_years_arg
 from esp_lab.diagnostics.native_eli import (
     DEFAULT_MPAS_MESH_FILE,
     DEFAULT_RAW_SIMULATION_DIR,
@@ -107,6 +108,14 @@ def parse_args() -> argparse.Namespace:
         help="End year. Default: 2018",
     )
     p.add_argument(
+        "--init-years-by-month",
+        nargs="+",
+        type=parse_init_years_arg,
+        default=[],
+        metavar="MONTH=YEAR,YEAR,...",
+        help="Start years for listed months instead of --year-start..--year-end (e.g. 2=1980,1982,1985).",
+    )
+    p.add_argument(
         "--nlead",
         type=int,
         default=24,
@@ -177,6 +186,7 @@ def main() -> None:
             nens=args.e3sm_nens,
             workers=args.workers,
             force=args.force,
+            init_years=dict(args.init_years_by_month),
         )
         for p in written:
             LOG.info("  -> %s", p)

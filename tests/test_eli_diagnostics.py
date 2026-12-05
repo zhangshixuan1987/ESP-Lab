@@ -689,3 +689,72 @@ def test_process_native_eli_case_refuses_to_write_when_no_case_directories(tmp_p
             force=True,
         )
     assert not any(outdir.glob("*.nc")) if outdir.exists() else True
+
+
+def test_sparse_start_months_load_own_years_and_skip_uncovered_months(tmp_path):
+    # File holds more years than listed; the listed years are selected.
+    for month in (2, 5):
+        values, valid_time = _hindcast([2000, 2001, 2002, 2003])
+        xr.Dataset({"eli": values, "time": valid_time}).to_netcdf(tmp_path / f"m_{month:02d}.nc")
+    common = dict(root=tmp_path, filename_template="m_{init_month:02d}.nc", ensemble_size=2,
+                  color="black", marker="o", year_start=2000, year_end=2003)
+    specs = {
+        "sparse": eli_diagnostics.ELIModelSpec(key="sparse", label="S", **common,
+                                               init_years_by_month={2: [2000, 2002, 2003], 5: None}),
+        "may_only": eli_diagnostics.ELIModelSpec(key="may_only", label="M", **common,
+                                                 init_years_by_month={5: None}),
+    }
+
+    data, times, _ = eli_diagnostics.load_model_hindcasts(specs, [2, 5], nlead=2, start_year=2000, end_year=2003)
+
+    assert data["sparse"][2].Y.values.tolist() == [2000, 2002, 2003]
+    assert sorted(data["may_only"]) == [5]
+    observation = xr.DataArray(
+        np.arange(8, dtype=float),
+        dims="time",
+        coords={"time": [cftime.DatetimeNoLeap(y, m, 15) for y in range(2000, 2004) for m in (1, 2)]},
+    )
+    skill, cohorts = eli_diagnostics.compute_multimodel_skill(data, times, observation, [2, 5])
+    assert sorted(skill["sparse"]) == [2, 5] and sorted(skill["may_only"]) == [5]
+    assert cohorts[2][1] == [2000, 2002, 2003]
+
+    listed = {**specs["sparse"].init_years_by_month, 2: [2000, 2004]}
+    with pytest.raises(ValueError, match=r"missing initialization years \[2004\]"):
+        eli_diagnostics.load_model_hindcasts(
+            {"sparse": eli_diagnostics.ELIModelSpec(key="sparse", label="S", **common, init_years_by_month=listed)},
+            [2], nlead=2, start_year=2000, end_year=2004,
+        )
+
+
+def test_ensure_eli_inputs_passes_sparse_years_and_forces_files_with_other_years(tmp_path):
+    reanalysis = tmp_path / "Reanalysis" / "Reanalysis_init02_ELI_y1980-2015.nc"
+    kwargs = _eli_input_kwargs(
+        tmp_path, init_months=[2, 5], eli_grid="regridded",
+        model_files={"Reanalysis": {"ELI": [reanalysis]}, "JRA55_FOSIRL": {"ELI": []}},
+        ensemble_sizes={"Reanalysis": 10, "JRA55_FOSIRL": 10},
+        init_years={"Reanalysis": {2: [1980, 1982, 2015], 5: None}, "JRA55_FOSIRL": {5: None}},
+    )
+    for path in _all_paths(kwargs):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        xr.Dataset(coords={"Y": [f"{y}020100" for y in (1980, 1985, 2015)]}).to_netcdf(path)  # stale years
+
+    commands = eli_diagnostics.ensure_eli_inputs(runner=lambda command, check: None, **kwargs)
+
+    (command,) = commands
+    assert command[command.index("--e3sm-cache-tag") + 1] == "Reanalysis"
+    months = command[command.index("--init-months") + 1:command.index("--year-start")]
+    assert months == ["2", "5"]
+    assert command[command.index("--init-years-by-month") + 1] == "2=1980,1982,2015"
+    assert "--force" in command
+
+
+def test_process_native_eli_case_requires_every_listed_start_year(tmp_path):
+    mesh_path = _create_mock_mesh_file(tmp_path / "mesh.nc", ncells=20)
+    (tmp_path / "simulations" / "CASE_MOCK_1980020100").mkdir(parents=True)
+
+    with pytest.raises(FileNotFoundError, match="CASE_MOCK_1985020100"):
+        process_native_eli_case(
+            case_prefix="CASE_MOCK", data_dir=tmp_path / "simulations",
+            outdir=tmp_path / "out", mesh_path=mesh_path, init_months=[2],
+            init_years={2: [1980, 1985]}, nlead=3, nens=1, workers=1, force=True,
+        )

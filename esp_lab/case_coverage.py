@@ -51,4 +51,39 @@ def require_full_coverage(
         )
 
 
-__all__ = ["case_init_years", "require_full_coverage"]
+def sparse_init_years(
+    coverage: Mapping[int, Sequence[int] | None] | None, init_months: Iterable[int], years: tuple[int, int],
+) -> dict[int, list[int]]:
+    """Covered months whose start years are not the whole of ``years`` -> their start years."""
+    span = list(range(int(years[0]), int(years[1]) + 1))
+    out = {}
+    for month in init_months:
+        listed = case_init_years(coverage, month, years)
+        if listed and listed != span:
+            out[int(month)] = listed
+    return out
+
+
+def format_init_years_arg(init_years: Mapping[int, Sequence[int]]) -> list[str]:
+    """Command-line tokens ``MONTH=Y1,Y2,...`` for ``--init-years-by-month``."""
+    return [f"{int(month)}={','.join(str(int(y)) for y in years)}" for month, years in init_years.items()]
+
+
+def parse_init_years_arg(token: str) -> tuple[int, list[int]]:
+    """Parse one ``MONTH=Y1,Y2,...`` token (argparse ``type``)."""
+    month, sep, years = str(token).partition("=")
+    try:
+        if not sep:
+            raise ValueError
+        parsed = (int(month), sorted({int(y) for y in years.split(",") if y.strip()}))
+    except ValueError:
+        raise ValueError(f"Expected MONTH=YEAR,YEAR,... (e.g. 2=1980,1985), got {token!r}") from None
+    if not 1 <= parsed[0] <= 12 or not parsed[1]:
+        raise ValueError(f"Expected MONTH=YEAR,YEAR,... (e.g. 2=1980,1985), got {token!r}")
+    return parsed
+
+
+__all__ = [
+    "case_init_years", "format_init_years_arg", "parse_init_years_arg", "require_full_coverage",
+    "sparse_init_years",
+]

@@ -21,3 +21,13 @@ def test_require_full_coverage_rejects_missing_months_and_sparse_years():
     require_full_coverage(CASES, [5, 11], (1980, 2018), workflow="test")
     with pytest.raises(ValueError, match="E3SM-FOSIRL has no init02 starts.*E3SM-Reanalysis init02 covers only 4"):
         require_full_coverage(CASES, [2], (1980, 2018), workflow="test")
+
+
+def test_init_years_command_line_round_trip():
+    from esp_lab.case_coverage import format_init_years_arg, parse_init_years_arg
+
+    tokens = format_init_years_arg({2: [1980, 1982], 8: [2015]})
+    assert tokens == ["2=1980,1982", "8=2015"]
+    assert dict(map(parse_init_years_arg, tokens)) == {2: [1980, 1982], 8: [2015]}
+    with pytest.raises(ValueError, match="MONTH=YEAR"):
+        parse_init_years_arg("1980,1982")

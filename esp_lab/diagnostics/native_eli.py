@@ -370,13 +370,19 @@ def process_native_eli_case(
     nens: int = 10,
     workers: int = 1,
     force: bool = False,
+    init_years: Mapping[int, Sequence[int]] | None = None,
     eli_lat_min: float = ELI_LAT_MIN,
     eli_lat_max: float = ELI_LAT_MAX,
     eli_lon_min: float = ELI_LON_MIN,
     eli_lon_max: float = ELI_LON_MAX,
     tc_lat_half: float = TC_LAT_HALF,
 ) -> list[Path]:
-    """Compute and save monthly and seasonal native MPAS-Ocean ELI NetCDF files for one case."""
+    """Compute and save monthly and seasonal native MPAS-Ocean ELI NetCDF files for one case.
+
+    ``init_years`` ({month: start years}) replaces ``year_start``-``year_end``
+    for the listed months (e.g. sparse Reanalysis Feb/Aug starts); every listed
+    start must exist, while a missing start in the default span is left NaN.
+    """
     data_dir = Path(data_dir)
     outdir = Path(outdir)
     mesh_path = Path(mesh_path)
@@ -401,13 +407,18 @@ def process_native_eli_case(
         tc_lat_half=tc_lat_half,
     )
 
-    lead_years = list(range(year_start, year_end + 1))
     members = [f"EN{i:02d}" for i in range(nens)]
     written_paths: list[Path] = []
+    init_years = {int(month): sorted({int(y) for y in years}) for month, years in (init_years or {}).items()}
 
     for init_month in init_months:
+        explicit = int(init_month) in init_years
+        lead_years = init_years[int(init_month)] if explicit else list(range(year_start, year_end + 1))
+        if not lead_years:
+            raise ValueError(f"No start years for {case_prefix} init {init_month:02d}")
+        sparse = lead_years != list(range(lead_years[0], lead_years[-1] + 1))
         file_prefix = cache_tag or "E3SM"
-        name_args = (file_prefix, init_month, (year_start, year_end), nens, nlead)
+        name_args = (file_prefix, init_month, (lead_years[0], lead_years[-1]), nens, nlead)
         outfile_mon = outdir / sst_index_filename(*name_args, native=True)
         outfile_seas = outdir / sst_index_filename(*name_args, native=True, seasonal=True)
 
@@ -417,8 +428,8 @@ def process_native_eli_case(
         expected_common = {
             "case_prefix": case_prefix,
             "init_month": int(init_month),
-            "start_year": int(year_start),
-            "end_year": int(year_end),
+            "start_year": int(lead_years[0]),
+            "end_year": int(lead_years[-1]),
             "run_nens": int(nens),
             "eli_lat_min": eli_lat_min,
             "eli_lat_max": eli_lat_max,
@@ -429,6 +440,9 @@ def process_native_eli_case(
             "sst_preprocessing_version": int(SST_PREPROCESSING_VERSION),
             "eli_native_algorithm_version": int(ELI_ALGORITHM_VERSION),
         }
+        if sparse:
+            # Contiguous spans are identified by start/end year; keeps their files current.
+            expected_common["initialization_years"] = ",".join(map(str, lead_years))
 
         if not force and (
             native_eli_output_is_current(outfile_mon, {**expected_common, "frequency": "monthly"})
@@ -493,6 +507,11 @@ def process_native_eli_case(
                 if pool is not None:
                     pool.shutdown(wait=True)
 
+        if explicit and missing_case_dirs:
+            raise FileNotFoundError(
+                f"{case_prefix} init {init_month:02d}: listed start years have no case directory "
+                f"under {data_dir}: {[path.name for path in missing_case_dirs]}"
+            )
         if cases_for_month and len(missing_case_dirs) == len(cases_for_month):
             # Never replace a cache with an all-missing file (e.g. a wrong
             # case prefix or data directory that finds no case directories).

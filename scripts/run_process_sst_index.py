@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from esp_lab import data_access_e3sm as data_access
 from esp_lab import env_paths
+from esp_lab.case_coverage import parse_init_years_arg
 from esp_lab import data_access_obs as obs_access
 from esp_lab import data_access_cesm_smyle as smyle_access
 from esp_lab import stats
@@ -158,6 +159,15 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=2018,
         help="End year. Default: 2018",
+    )
+    p.add_argument(
+        "--init-years-by-month",
+        dest="e3sm_init_years",
+        nargs="+",
+        type=parse_init_years_arg,
+        default=None,
+        metavar="MONTH=YEAR,YEAR,...",
+        help="E3SM start years for listed months instead of --year-start..--year-end (e.g. 2=1980,1982,1985).",
     )
     p.add_argument(
         "--climy0",
@@ -319,7 +329,8 @@ def get_required_base_regions(regions_list):
 
 def _e3sm_init_years(args: argparse.Namespace) -> dict[int, list[int]]:
     """Initialization years per month; ``e3sm_init_years`` overrides the span."""
-    override = getattr(args, "e3sm_init_years", None) or {}
+    # A dict (in-process callers) or the (month, years) pairs of --init-years-by-month.
+    override = dict(getattr(args, "e3sm_init_years", None) or {})
     return {
         m: list(override.get(m, range(args.year_start, args.year_end + 1)))
         for m in args.init_months
