@@ -321,7 +321,7 @@ def test_regression_pvalue_uses_student_t_with_n_minus_two_dof():
         field, index, standardize_index=True, alpha=0.05, fdr=False
     )
 
-    r = float(result["regression_r"])
+    r = result["regression_r"].item()
     t_value = r * np.sqrt(3.0 / (1.0 - r * r))
     np.testing.assert_allclose(result["regression_pvalue"], 2.0 * stats.t.sf(abs(t_value), 3))
-    assert int(result["regression_sample_size"]) == 5
+    assert result["regression_sample_size"].item() == 5
