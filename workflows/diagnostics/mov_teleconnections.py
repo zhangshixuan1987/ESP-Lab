@@ -22,6 +22,7 @@ from workflows.diagnostics.sst_teleconnections import (
     assemble_teleconnection_dataset,
     corr_and_p,
     minimum_years_for_variable,
+    register_e3sm_cases,
     downstream_regrid_method,
     downstream_target_grid,
     ensemble_mean,
@@ -155,6 +156,7 @@ def upstream_mov_paths(
 
 def build_mov_teleconnection_inventory(config: Mapping[str, Any]) -> pd.DataFrame:
     """Scan and verify availability of all required upstream MOV products and downstream fields."""
+    register_e3sm_cases(config)
     diag_root = Path(config["paths"].get("diag_root", DEFAULT_DIAG_ROOT))
     mode = config["selection"]["upstream_mode"].upper().strip()
     allow_ambiguous = config["cache"].get("allow_ambiguous_matches", False)

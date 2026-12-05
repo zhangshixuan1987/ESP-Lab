@@ -29,6 +29,7 @@ import xarray as xr
 
 from esp_lab import probabilistic_skill as ps
 from esp_lab import stats
+from esp_lab.case_coverage import case_init_years as coverage_init_years
 from esp_lab.paths import diagnostic_dir, leadtime_acc_dir
 from esp_lab.utils.filename_utils import source_init_prefix
 from esp_lab.utils.netcdf_utils import atomic_to_netcdf
@@ -38,6 +39,7 @@ PROB_SKILL_VERSION = "probabilistic_skill_v1"
 MODES = ("auto", "rebuild", "require")
 LAND_REALM = "lnd"
 _SPAN = re.compile(r"_y(\d{4})-(\d{4})_")
+_COUNT = re.compile(r"_ny(\d+)_")
 _FLOAT_VARIABLES = (
     "s2", "se", "total_var", "p_below", "p_above", "o_below", "o_above",
     "rps", "rps_clim", "crps", "crps_clim", "obs_rank", "acc", "obs_std",
@@ -53,15 +55,26 @@ def _covers(path: Path, years: tuple[int, int]) -> tuple[int, int] | None:
     return span if span[0] <= years[0] and span[1] >= years[1] else None
 
 
+def _has_start_years(path: Path, wanted: Sequence[int]) -> bool:
+    with xr.open_dataset(path) as ds:
+        return set(map(int, wanted)) <= set(map(int, ps.init_years(ds["Y"].values)))
+
+
 def find_model_input(
     input_roots: Sequence[str | Path], tag: str, realm: str, field: str, init_month: int, *,
     years: tuple[int, int], climatology_years: tuple[int, int], grid: str,
+    init_years: Sequence[int] | None = None,
 ) -> Path:
     """The 1a prepared forecast cache covering ``years`` (first root wins, then the narrowest span).
 
+    ``init_years`` (non-contiguous start years, e.g. Reanalysis Feb/Aug) selects a
+    cache holding every listed start year, preferring the fewest extra years.
     Atmosphere/ocean/ice use the ACC ("skill") prepared anomalies; land uses its
     analysis-ready member cache.
     """
+    if init_years is not None:
+        init_years = sorted({int(y) for y in init_years})
+        years = (init_years[0], init_years[-1])
     prefix = source_init_prefix(tag, init_month)
     c0, c1 = climatology_years
     for root in input_roots:
@@ -71,7 +84,8 @@ def find_model_input(
                 with xr.open_dataset(path) as ds:
                     y0 = int(ds.attrs.get("initialization_year_start", 0))
                     y1 = int(ds.attrs.get("initialization_year_end", 0))
-                if y0 <= years[0] and y1 >= years[1]:
+                if y0 <= years[0] and y1 >= years[1] and (
+                        init_years is None or _has_start_years(path, init_years)):
                     return path
             continue
         candidates = []
@@ -79,12 +93,17 @@ def find_model_input(
         for path in folder.glob(pattern):
             span = _covers(path, years)
             if span:
-                candidates.append((span[1] - span[0], [-ord(c) for c in path.name], path))
-        if candidates:
-            return min(candidates)[2]
+                count = _COUNT.search(path.name)
+                count = int(count.group(1)) if count else span[1] - span[0] + 1
+                candidates.append((span[1] - span[0], count, [-ord(c) for c in path.name], path))
+        for *_, path in sorted(candidates):
+            if init_years is None or _has_start_years(path, init_years):
+                return path
+    wanted = (f"start years {', '.join(map(str, init_years))}" if init_years is not None
+              else f"covering {years[0]}-{years[1]}")
     raise FileNotFoundError(
         f"No 1a prepared forecast for {tag} init{int(init_month):02d} {realm}/{field} "
-        f"covering {years[0]}-{years[1]} ({grid}) under {list(map(str, input_roots))}; "
+        f"{wanted} ({grid}) under {list(map(str, input_roots))}; "
         f"run the 1a_{realm} notebook for {field} first."
     )
 
@@ -112,12 +131,12 @@ def find_observation_input(
 
 def load_forecast_and_observations(
     model_path: Path, obs_path: Path, *, realm: str, field: str,
-    years: tuple[int, int], climatology_years: tuple[int, int],
+    years: tuple[int, int], climatology_years: tuple[int, int], init_years: Sequence[int] | None = None,
 ):
     """Member anomalies ``F (Y, L, M, lat, lon)`` and observed anomalies ``O (Y, L, lat, lon)``.
 
     ``Y`` becomes the integer start year and ``verification_month`` (per lead)
-    is attached for season labels.
+    is attached for season labels. ``init_years`` keeps only those start years.
     """
     with xr.open_dataset(model_path) as model_ds:
         if realm == LAND_REALM:
@@ -139,6 +158,8 @@ def load_forecast_and_observations(
 
     start_years = ps.init_years(forecast["Y"].values)
     keep = (start_years >= years[0]) & (start_years <= years[1])
+    if init_years is not None:
+        keep &= np.isin(start_years, np.asarray(list(init_years), dtype=int))
     forecast = forecast.isel(Y=np.flatnonzero(keep)).transpose(*ps.FORECAST_DIMS)
     time = time.isel(Y=np.flatnonzero(keep)).transpose("Y", "L")
     O = ps.align_observations_to_hindcast(
@@ -158,14 +179,18 @@ def load_forecast_and_observations(
 def probabilistic_skill_path(
     output_root: str | Path, tag: str, realm: str, field: str, init_month: int, *,
     years: tuple[int, int], climatology_years: tuple[int, int], grid: str, detrend: bool, nleads: int = 8,
-    member_subsets: tuple[int, int] | None = None,
+    member_subsets: tuple[int, int] | None = None, n_years: int | None = None,
 ) -> Path:
-    """Fixed cache name; ``member_subsets=(size, n)`` adds ``_m<size>x<n>`` (scores of member subsets)."""
+    """Fixed cache name; ``member_subsets=(size, n)`` adds ``_m<size>x<n>`` (scores of member subsets).
+
+    ``n_years`` is the start-year count for non-contiguous years (default: the full span).
+    """
     c0, c1 = climatology_years
     subset_tag = f"_m{member_subsets[0]}x{member_subsets[1]}" if member_subsets else ""
+    n_years = years[1] - years[0] + 1 if n_years is None else int(n_years)
     name = (
         f"{source_init_prefix(tag, init_month)}_{field}_probskill_y{years[0]}-{years[1]}_"
-        f"ny{years[1] - years[0] + 1}_clim_{c0}_{c1}_l1-{nleads}_{grid}{subset_tag}"
+        f"ny{n_years}_clim_{c0}_{c1}_l1-{nleads}_{grid}{subset_tag}"
         f"{'_detrend' if detrend else ''}.nc"
     )
     return diagnostic_dir(tag, "leadtime_prob", "skill", realm, field, name, root=output_root)
@@ -173,8 +198,8 @@ def probabilistic_skill_path(
 
 def _expected_attrs(*, tag, realm, field, init_month, years, climatology_years, grid, detrend, min_years,
                     lat_min_abs, model_path, obs_path, model_attrs, obs_attrs,
-                    member_subsets=None, subset_seed=0) -> dict[str, str]:
-    return {
+                    member_subsets=None, subset_seed=0, init_years=None) -> dict[str, str]:
+    attrs = {
         "member_subsets": (f"{member_subsets[0]}x{member_subsets[1]}_seed{subset_seed}"
                            if member_subsets else "none"),
         "probabilistic_skill_version": PROB_SKILL_VERSION,
@@ -193,6 +218,10 @@ def _expected_attrs(*, tag, realm, field, init_month, years, climatology_years, 
         "observation_data_identity": str(
             obs_attrs.get("observation_data_identity", obs_attrs.get("source_data_identity", ""))),
     }
+    # Only non-contiguous start years add this key, so contiguous caches stay valid.
+    if init_years is not None:
+        attrs["initialization_years"] = ",".join(map(str, init_years))
+    return attrs
 
 
 def _is_current(path: Path, expected: Mapping[str, str]) -> bool:
@@ -211,6 +240,7 @@ def produce_probabilistic_skill(
     output_root: str | Path, obs_product: str | None = None, detrend: bool = True,
     min_years: int = 10, lat_min_abs: float | None = None, mode: str = "auto",
     member_subset_size: int | None = None, n_member_subsets: int = 10, subset_seed: int = 0,
+    init_years: Sequence[int] | None = None,
 ) -> xr.Dataset:
     """Load (or compute and cache) the per-year probabilistic scores of one source and start month.
 
@@ -220,15 +250,23 @@ def produce_probabilistic_skill(
     ``member_subset_size`` rescores the system on ``n_member_subsets`` random
     subsets of that many members (e.g. 20-member CESM-SMYLE at the 10 members of
     E3SM); the scores gain a ``subset`` dimension. Drift and trend still come from
-    the full ensemble.
+    the full ensemble. ``init_years`` scores only those (non-contiguous) start
+    years, e.g. the Reanalysis Feb/Aug starts; ``years`` then becomes their span.
     """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     subsets = (int(member_subset_size), int(n_member_subsets)) if member_subset_size else None
     years = (int(years[0]), int(years[1]))
+    if init_years is not None:
+        init_years = sorted({int(y) for y in init_years})
+        if not init_years:
+            raise ValueError(f"No start years for {tag} init{int(init_month):02d}")
+        years = (init_years[0], init_years[-1])
+        if init_years == list(range(years[0], years[1] + 1)):
+            init_years = None  # contiguous: the regular cache identity
     climatology_years = (int(climatology_years[0]), int(climatology_years[1]))
     model_path = find_model_input(input_roots, tag, realm, field, init_month, years=years,
-                                  climatology_years=climatology_years, grid=grid)
+                                  climatology_years=climatology_years, grid=grid, init_years=init_years)
     obs_path = find_observation_input(input_roots, realm, field, grid=grid, product=obs_product)
     with xr.open_dataset(model_path) as m, xr.open_dataset(obs_path) as o:
         model_attrs, obs_attrs = dict(m.attrs), dict(o.attrs)
@@ -236,10 +274,12 @@ def produce_probabilistic_skill(
         tag=tag, realm=realm, field=field, init_month=init_month, years=years,
         climatology_years=climatology_years, grid=grid, detrend=detrend, min_years=min_years,
         lat_min_abs=lat_min_abs, model_path=model_path, obs_path=obs_path,
-        model_attrs=model_attrs, obs_attrs=obs_attrs, member_subsets=subsets, subset_seed=subset_seed)
+        model_attrs=model_attrs, obs_attrs=obs_attrs, member_subsets=subsets, subset_seed=subset_seed,
+        init_years=init_years)
     path = probabilistic_skill_path(output_root, tag, realm, field, init_month, years=years,
                                     climatology_years=climatology_years, grid=grid, detrend=detrend,
-                                    member_subsets=subsets)
+                                    member_subsets=subsets,
+                                    n_years=None if init_years is None else len(init_years))
     if mode != "rebuild" and _is_current(path, expected):
         print(f"Reusing probabilistic skill: {path}")
         with xr.open_dataset(path) as ds:
@@ -250,7 +290,8 @@ def produce_probabilistic_skill(
     print(f"Computing probabilistic skill: {tag} init{int(init_month):02d} {realm}/{field}"
           + (f" ({subsets[1]} subsets of {subsets[0]} members)" if subsets else ""))
     F, O, _, _ = load_forecast_and_observations(
-        model_path, obs_path, realm=realm, field=field, years=years, climatology_years=climatology_years)
+        model_path, obs_path, realm=realm, field=field, years=years, climatology_years=climatology_years,
+        init_years=init_years)
     if lat_min_abs is not None:
         keep = np.flatnonzero(np.abs(F["lat"].values) >= float(lat_min_abs))
         F, O = F.isel(lat=keep), O.isel(lat=keep)
@@ -415,6 +456,7 @@ def acc_consistency(
         if ps.SUBSET_DIM in scores.dims:
             continue  # member subsets have a different ensemble mean than the 1a ensemble
         y0, y1 = scores.attrs["initialization_year_start"], scores.attrs["initialization_year_end"]
+        n_years = scores.sizes["Y"]
         grid = scores.attrs.get("grid", "")
         match = None
         for root in input_roots:
@@ -422,7 +464,8 @@ def acc_consistency(
             for path in sorted(folder.glob(f"*init{int(month):02d}*detrend.nc")):
                 if "overlap" in path.name:
                     continue
-                if f"y{y0}-{y1}" in path.name:
+                count = _COUNT.search(path.name)
+                if f"y{y0}-{y1}" in path.name and (count is None or int(count.group(1)) == n_years):
                     match = path
                     break
                 # Land skill files are named by verification years; their start years are an attribute.
@@ -450,7 +493,7 @@ def acc_consistency(
 
 
 __all__ = [
-    "PROB_SKILL_VERSION", "acc_consistency", "area_weights", "common_valid",
+    "PROB_SKILL_VERSION", "acc_consistency", "area_weights", "common_valid", "coverage_init_years",
     "find_model_input", "find_observation_input", "load_forecast_and_observations", "map_products",
     "paired_differences", "probabilistic_skill_path", "produce_probabilistic_skill", "region_keep",
     "regional_scores", "regional_yearly_sums", "weak_variability_keep",

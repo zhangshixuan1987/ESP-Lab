@@ -625,18 +625,38 @@ def test_system_init_years_follow_case_coverage_and_overrides():
     assert set(zip(skipped.system, skipped.init_month)) == {("E3SM-4DEnVarLnd", 11)}
 
 
-def test_reanalysis_feb_aug_years_come_from_notebook_override():
+def test_reanalysis_feb_aug_years_come_from_notebook_case_table(monkeypatch):
     from workflows.diagnostics import sst_teleconnections as telecon
 
+    monkeypatch.setattr(telecon, "E3SM_CASES", {k: dict(v) for k, v in telecon.E3SM_CASES.items()})
     config = {"inputs": {"initialization_years": (1980, 2018)}, "selection": {}}
     assert telecon.system_init_years(config, "E3SM-Reanalysis", 2) is None
     assert telecon.system_init_years(config, "E3SM-Reanalysis", 5) == list(range(1980, 2019))
 
     feb_aug = [1980, 1982, 1987, 1988, 2015]
-    config["selection"]["init_years_by_system"] = {
-        "E3SM-Reanalysis": {2: feb_aug, 5: None, 8: feb_aug, 11: None}
+    config["e3sm_cases"] = {
+        "E3SM-Reanalysis": {"init_years_by_month": {2: feb_aug, 5: None, 8: feb_aug, 11: None}}
     }
     assert telecon.system_init_years(config, "E3SM-Reanalysis", 8) == feb_aug
+    # Keys the notebook omits keep the module defaults.
+    assert telecon.E3SM_CASES["E3SM-Reanalysis"]["cache_tag"] == "Reanalysis"
+
+
+def test_fingerprint_tracks_case_table_start_years_only_when_sparse(monkeypatch):
+    from workflows.diagnostics import sst_teleconnections as telecon
+
+    monkeypatch.setattr(telecon, "E3SM_CASES", {k: dict(v) for k, v in telecon.E3SM_CASES.items()})
+
+    def fingerprint(init_months, feb_years=None):
+        cases = {"E3SM-Reanalysis": {"init_years_by_month": {2: feb_years, 5: None}}} if feb_years else {}
+        return telecon.compute_provenance_fingerprint({
+            "inputs": {"initialization_years": (1980, 2018)}, "analysis": {}, "e3sm_cases": cases,
+            "selection": {"systems": ["E3SM-Reanalysis"], "init_months": init_months},
+        }, [])
+
+    # A full-coverage case table leaves existing May fingerprints unchanged.
+    assert fingerprint([5]) == fingerprint([5], feb_years=[1980, 1985])
+    assert fingerprint([2, 5], feb_years=[1980, 1985]) != fingerprint([2, 5], feb_years=[1980, 1987])
 
 
 # ------------------------------------------------------------------------

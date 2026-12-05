@@ -168,3 +168,28 @@ def test_subset_scores_pool_fair_terms_and_average_roc_areas():
     maps = ps.score_maps(stacked)
     assert ps.SUBSET_DIM not in maps.dims
     np.testing.assert_allclose(maps["rpss"].squeeze(), pooled["rpss"])
+
+
+def _write_prepared(folder, years, month=2):
+    folder.mkdir(parents=True, exist_ok=True)
+    name = (f"Reanalysis_init{month:02d}_PSL_seasonal_anomaly_y{years[0]}-{years[-1]}_ny{len(years)}"
+            "_clim_1981_2010_m10_l8_5x5deg_skill_v1.nc")
+    xr.Dataset(coords={"Y": [f"{y}{month:02d}0100" for y in years]}).to_netcdf(folder / name)
+    return folder / name
+
+
+def test_find_model_input_picks_the_cache_holding_every_sparse_start_year(tmp_path):
+    from esp_lab.paths import leadtime_acc_dir
+    from workflows.leadtime_skill import probabilistic_skill as prob_skill
+
+    folder = leadtime_acc_dir("Reanalysis", "prepared_skill", "atm", "PSL", root=tmp_path)
+    _write_prepared(folder, list(range(1980, 2016, 5)))  # stale every-5-years cache, same span
+    sixteen = [1980, 1982, 1985, 1987, 1988, 1990, 1991, 1995, 1997, 1998, 2000, 2005, 2007, 2009, 2010, 2015]
+    wanted = _write_prepared(folder, sixteen)
+    kwargs = dict(years=(1980, 2018), climatology_years=(1981, 2010), grid="5x5deg")
+
+    assert prob_skill.find_model_input([tmp_path], "Reanalysis", "atm", "PSL", 2,
+                                       init_years=sixteen, **kwargs) == wanted
+    with pytest.raises(FileNotFoundError, match="start years"):
+        prob_skill.find_model_input([tmp_path], "Reanalysis", "atm", "PSL", 2,
+                                    init_years=sixteen + [2016], **kwargs)

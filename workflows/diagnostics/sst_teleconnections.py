@@ -53,8 +53,9 @@ MEMBER_DIMS = ("M", "member", "ensemble")
 # Optional "init_years_by_month" lists the initialization months a system
 # covers and their start years (None = every configured year); a system
 # without it covers every month and year. See system_init_years().
-# Sparse Reanalysis Feb/Aug start years are supplied by the notebook through
-# config["selection"]["init_years_by_system"]; only May/Nov are defaults here.
+# Notebooks supply their own case table (including sparse Reanalysis Feb/Aug
+# start years) via config["e3sm_cases"]; see register_e3sm_cases(). Only the
+# regular May/Nov starts are defaults here.
 _REANALYSIS_COVERAGE = {5: None, 11: None}
 
 E3SM_CASES: dict[str, dict[str, Any]] = {
@@ -108,6 +109,16 @@ E3SM_CASES: dict[str, dict[str, Any]] = {
 }
 
 
+def register_e3sm_cases(config: Mapping[str, Any]) -> None:
+    """Merge the notebook case table ``config["e3sm_cases"]`` into ``E3SM_CASES``.
+
+    Keys given for a system replace the module defaults for that system;
+    unspecified keys (e.g. ``color``, ``supports_land``) keep their defaults.
+    """
+    for system, spec in (config.get("e3sm_cases") or {}).items():
+        E3SM_CASES[system] = {**E3SM_CASES.get(system, {}), **spec}
+
+
 def configured_init_years(config: Mapping[str, Any]) -> list[int]:
     """Every initialization year in ``inputs.initialization_years``."""
     start, end = config.get("inputs", {}).get("initialization_years", (1980, 2011))
@@ -119,10 +130,12 @@ def system_init_years(
 ) -> list[int] | None:
     """Initialization years ``system`` has for ``init_month`` within the configured years.
 
-    ``config["selection"]["init_years_by_system"]`` ({system: {month: years}})
-    overrides the coverage in ``E3SM_CASES``. Returns None when the system has
+    Coverage comes from ``init_years_by_month`` in ``config["e3sm_cases"]``
+    (falling back to ``E3SM_CASES``); ``config["selection"]["init_years_by_system"]``
+    ({system: {month: years}}) overrides both. Returns None when the system has
     no starts for that month in the configured years.
     """
+    register_e3sm_cases(config)
     years = configured_init_years(config)
     selection = config.get("selection") or config.get("teleconnection") or {}
     override = selection.get("init_years_by_system", {}).get(system)
@@ -794,6 +807,7 @@ def open_dataset_readonly(
 
 def build_teleconnection_inventory(config: Mapping[str, Any]) -> pd.DataFrame:
     """Scan and verify availability of all required upstream products."""
+    register_e3sm_cases(config)
     diag_root = Path(config["paths"].get("diag_root", DEFAULT_DIAG_ROOT))
     selection = teleconnection_config(config)
     index_name = selection["upstream_index"]
@@ -880,6 +894,7 @@ def build_teleconnection_inventory(config: Mapping[str, Any]) -> pd.DataFrame:
 
 def ensure_upstream_products(config: Mapping[str, Any]) -> pd.DataFrame:
     """Validate or prepare the selected SST-index and downstream-field inputs."""
+    register_e3sm_cases(config)
     input_settings = config.get("inputs", {})
     if not isinstance(input_settings, Mapping):
         raise TypeError("inputs must be a mapping")
@@ -1030,6 +1045,7 @@ def compute_system_teleconnection(
     resource_tracker: Any | None = None,
 ) -> xr.Dataset:
     """Compute lead-dependent teleconnection metrics for one (system, init_month, variable) tuple."""
+    register_e3sm_cases(config)
     idx_fcst, idx_time, idx_obs, fld_fcst, fld_time, fld_obs, sources = open_inputs(
         system, init_month, variable, config, resource_tracker=resource_tracker
     )
@@ -1155,12 +1171,28 @@ def compute_provenance_fingerprint(
     config: Mapping[str, Any], source_paths: Sequence[Path | str]
 ) -> str:
     """Generate a SHA-256 fingerprint hash for configuration and input file provenance."""
+    selection = teleconnection_config(config)
     provenance = {
         "schema": "teleconnection_metrics_v1",
-        "selection": teleconnection_config(config),
+        "selection": selection,
         "analysis": config["analysis"],
         "sources": file_signature(source_paths),
     }
+    # Start years from the case table (e.g. sparse Reanalysis Feb/Aug) are not in
+    # the selection; add them only when not every configured year, so caches of
+    # full-coverage systems keep their fingerprint.
+    every_year = configured_init_years(config)
+    explicit = {}
+    for system in selection.get("systems", []):
+        months = {}
+        for month in selection.get("init_months", []):
+            years = system_init_years(config, system, month)
+            if years is not None and years != every_year:
+                months[int(month)] = years
+        if months:
+            explicit[system] = months
+    if explicit:
+        provenance["initialization_years"] = explicit
     return hashlib.sha256(
         json.dumps(provenance, sort_keys=True, default=str).encode()
     ).hexdigest()[:16]
@@ -1240,6 +1272,7 @@ def ensure_teleconnection_dataset(
     resource_tracker: Any | None = None,
 ) -> tuple[xr.Dataset, Path, str]:
     """Load or compute cached teleconnection metrics across all configured products."""
+    register_e3sm_cases(config)
     if inventory is None:
         inventory = build_teleconnection_inventory(config)
 
@@ -1394,6 +1427,7 @@ def teleconnection_cache_path(
     config: Mapping[str, Any], inventory: pd.DataFrame
 ) -> Path:
     """Return the exact provenance-aware output path without opening a cache."""
+    register_e3sm_cases(config)
     return _teleconnection_cache_details(config, inventory)[0]
 
 
