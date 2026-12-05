@@ -25,6 +25,14 @@ def _block_settings(settings):
     return prepared
 
 
+def _error_settings(settings):
+    """Return the 6b-only thresholds that define an RMSE/MAE cache."""
+    return {
+        "monthly_error_min_samples": settings["metric"].get("monthly_error_min_samples"),
+        "seasonal_error_min_samples": settings["metric"].get("seasonal_error_min_samples", 3),
+    }
+
+
 def error_code_identity():
     """Return (archive, metric) fingerprints of the RMSE/MAE compute path."""
     return (
@@ -61,14 +69,7 @@ def plan_archive_run(settings, cases, variable):
             "source_index_digest": task["digest"], "algorithm": VERSION,
             "archive_algorithm": ARCHIVE_VERSION, "archive_code": code_hash,
             "metric_code": metric_hash,
-            "error_settings": {
-                "monthly_error_min_samples": settings["metric"].get(
-                    "monthly_error_min_samples"
-                ),
-                "seasonal_error_min_samples": settings["metric"].get(
-                    "seasonal_error_min_samples", 3
-                ),
-            },
+            "error_settings": _error_settings(settings),
         }
         digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         # Fixed name next to the index cache (<source>_rmse_mae_init<MM>_<y0>_<y1>.nc);
@@ -92,6 +93,10 @@ def plan_archive_run(settings, cases, variable):
 
 def compute_archive_plan(plan, settings, variable):
     """Load or prepare global indices, then derive and cache anomaly errors."""
+    # The shared index step only checks settings without these thresholds.
+    error_settings = _error_settings(settings)
+    if any(task["error_identity"]["error_settings"] != error_settings for task in plan):
+        raise ValueError("Configuration changed after planning; rerun the inventory cell")
     block_by_month = block_archive.compute_archive_plan(
         plan, _block_settings(settings), variable
     )
@@ -113,10 +118,8 @@ def compute_archive_plan(plan, settings, variable):
                 source = comparison.sel(case=case, drop=True).sel(Y=task["years"])
                 result = compute_initial_shock_error_index(
                     source,
-                    min_samples=settings["metric"].get("monthly_error_min_samples"),
-                    seasonal_min_samples=settings["metric"].get(
-                        "seasonal_error_min_samples", 3
-                    ),
+                    min_samples=error_settings["monthly_error_min_samples"],
+                    seasonal_min_samples=error_settings["seasonal_error_min_samples"],
                 ).compute()
                 result.attrs.update(
                     case=case_name, field=variable["field"], init_month=month,

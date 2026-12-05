@@ -674,6 +674,14 @@ def test_rmse_mae_archive_cache_and_notebook_smoke(archive_inputs, tmp_path):
     assert list((tmp_path / 'figures').glob('*_seasonal_rmse_mae_summary.csv'))
 
 
+def test_rmse_mae_rejects_thresholds_changed_after_planning(archive_inputs):
+    settings, cases, variable = archive_inputs
+    plan = error_archive.plan_archive_run(settings, cases, variable)
+    settings['metric']['seasonal_error_min_samples'] = 1
+    with pytest.raises(ValueError, match='changed after planning'):
+        error_archive.compute_archive_plan(plan, settings, variable)
+
+
 def test_rmse_mae_force_compute_refreshes_same_cache(archive_inputs):
     settings, cases, variable = archive_inputs
     initial = error_archive.plan_archive_run(settings, cases, variable)
