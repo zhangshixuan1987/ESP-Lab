@@ -460,3 +460,59 @@ def test_default_climatology_is_1981_2010_thirty_year_normal():
     assert DEFAULT_CLIMATOLOGY_START_YEAR == 1981
     assert DEFAULT_CLIMATOLOGY_END_YEAR == 2010
     assert DEFAULT_CLIMATOLOGY_END_YEAR - DEFAULT_CLIMATOLOGY_START_YEAR + 1 == 30
+
+
+def _seasonal_lead_inputs(start_months, years=range(1990, 2000)):
+    """Model (Y, L=1) and monthly obs for one lead, Y = (year, start month)."""
+    rng = np.random.default_rng(0)
+    init = [(y, m) for m in start_months for y in years]
+    mod_time = xr.DataArray(
+        [[cftime.DatetimeNoLeap(y, m, 15)] for y, m in init],
+        dims=("Y", "L"),
+        coords={"L": [0]},
+    )
+    mod_da = xr.DataArray(
+        rng.standard_normal((len(init), 1)), dims=("Y", "L"), coords={"L": [0]}
+    )
+    obs_time = [
+        cftime.DatetimeNoLeap(y, m, 15)
+        for y in range(1985, 2005) for m in range(1, 13)
+    ]
+    obs_da = xr.DataArray(
+        rng.standard_normal(len(obs_time)), dims="time",
+        coords={"time": obs_time},
+    )
+    return mod_da, mod_time, obs_da
+
+
+def test_prepare_skill_seasonal_lead_rejects_mixed_start_months():
+    mod_da, mod_time, obs_da = _seasonal_lead_inputs([5, 11])
+    with pytest.raises(ValueError, match="several months"):
+        prepare_skill_seasonal_lead(mod_da, mod_time, obs_da, 0, is_anomaly=True)
+
+
+def test_prepare_skill_seasonal_lead_rejects_repeated_target_years():
+    mod_da, mod_time, obs_da = _seasonal_lead_inputs([5, 5])
+    with pytest.raises(ValueError, match="years repeat"):
+        prepare_skill_seasonal_lead(mod_da, mod_time, obs_da, 0, is_anomaly=True)
+
+
+def test_prepare_skill_seasonal_lead_drops_identical_obs_duplicates():
+    mod_da, mod_time, obs_da = _seasonal_lead_inputs([5])
+    _, expected_obs = prepare_skill_seasonal_lead(
+        mod_da, mod_time, obs_da, 0, is_anomaly=True
+    )
+    overlap = xr.concat([obs_da, obs_da.isel(time=slice(60, 84))], dim="time")
+    _, obs_aligned = prepare_skill_seasonal_lead(
+        mod_da, mod_time, overlap, 0, is_anomaly=True
+    )
+    xr.testing.assert_identical(obs_aligned, expected_obs)
+
+
+def test_prepare_skill_seasonal_lead_rejects_conflicting_obs_duplicates():
+    mod_da, mod_time, obs_da = _seasonal_lead_inputs([5])
+    overlap = xr.concat(
+        [obs_da, obs_da.isel(time=slice(60, 84)) + 1.0], dim="time"
+    )
+    with pytest.raises(ValueError, match="different values"):
+        prepare_skill_seasonal_lead(mod_da, mod_time, overlap, 0, is_anomaly=True)

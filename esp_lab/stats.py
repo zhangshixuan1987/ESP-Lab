@@ -41,14 +41,54 @@ def _climatology_mean_by_year(da, time_name, climy0, climy1):
     return da.where((years >= y0) & (years <= y1), drop=True).mean(time_name)
 
 
-def _deduplicate_index(da, dim):
-    """Collapse duplicate coordinate labels along dim before xarray alignment."""
-    if dim not in da.dims or dim not in da.coords:
+def _require_single_start_cohort(target_time):
+    """Raise unless a lead's target dates share one month and unique years.
+
+    Seasonal scoring labels each forecast by its target year and picks the
+    observed month from the first target date. A model array holding several
+    start months (for example ``build_init_tags(years, [5, 11])``) would give
+    repeated year labels and be scored against the wrong observed month, so
+    score one start month at a time.
+    """
+    months = np.unique(np.asarray(target_time.dt.month.data))
+    if months.size != 1:
+        raise ValueError(
+            "Model target dates for one lead fall in several months "
+            f"({months.tolist()}); score one start month at a time."
+        )
+    years = np.asarray(target_time.dt.year.data)
+    unique_years, counts = np.unique(years, return_counts=True)
+    if np.any(counts > 1):
+        raise ValueError(
+            "Model target years repeat within one lead "
+            f"({unique_years[counts > 1].tolist()}); each start year must "
+            "appear once."
+        )
+    return int(months[0])
+
+
+def _drop_identical_duplicate_years(da, dim="time"):
+    """Drop repeated same-month observation years if their values match.
+
+    Overlapping observation files can repeat a month with identical data;
+    the repeats are dropped. Repeats with different values raise.
+    """
+    years = np.asarray(da[dim].dt.year.data)
+    unique_years, first_index, counts = np.unique(
+        years, return_index=True, return_counts=True
+    )
+    if not np.any(counts > 1):
         return da
-    index = da.get_index(dim)
-    if index.is_unique:
-        return da
-    return da.groupby(dim).mean(dim)
+    for year in unique_years[counts > 1]:
+        rows = da.isel({dim: np.flatnonzero(years == year)}).compute()
+        first = rows.isel({dim: 0}, drop=True)
+        for k in range(1, rows.sizes[dim]):
+            if not first.equals(rows.isel({dim: k}, drop=True)):
+                raise ValueError(
+                    f"Observations hold different values for year {int(year)} "
+                    "in the same month."
+                )
+    return da.isel({dim: np.sort(first_index)})
 
 
 def _single_chunk_core_dim(da, dim):
@@ -202,18 +242,16 @@ def compute_skill_seasonal(
     for i in range(nleads):
         leadisel = lvals + i 
         ens_ts = mod_da.isel(L=leadisel).mean('L').rename({'Y':'time'})
-        ens_time_year = mod_time.isel(L=leadisel).mean('L').dt.year
-        ens_time_month = mod_time.isel(L=leadisel).mean('L').dt.month.data[0]
-        ens_ts = ens_ts.assign_coords(time=("time",ens_time_year.data))
-        ens_ts = _deduplicate_index(ens_ts, 'time')
+        ens_target_time = mod_time.isel(L=leadisel).mean('L')
+        ens_time_month = _require_single_start_cohort(ens_target_time)
+        ens_ts = ens_ts.assign_coords(time=("time",ens_target_time.dt.year.data))
         obsisel = obs_da.time.dt.month==ens_time_month
-        obs_seas = obs_da.isel(time=obsisel)
+        obs_seas = _drop_identical_duplicate_years(obs_da.isel(time=obsisel))
         if not is_anomaly:
             if climy0 is None or climy1 is None:
                 raise ValueError("climy0 and climy1 must be provided if is_anomaly=False")
             obs_seas = obs_seas - _climatology_mean_by_year(obs_seas, 'time', climy0, climy1)
         obs_seas = obs_seas.assign_coords(time=("time",obs_seas.time.dt.year.data))
-        obs_seas = _deduplicate_index(obs_seas, 'time')
         if (nleadavg>1):
             obs_seas = obs_seas.rolling(time=nleadavg,min_periods=nleadavg, center=True).mean().dropna('time',how='all')
         a,b = xr.align(ens_ts,obs_seas)
@@ -415,18 +453,16 @@ def compute_skill_seasonal_batch(
     for i in range(nleads):
         leadisel = lvals + i
         ens_ts = mod_da.isel(L=leadisel).mean('L').rename({'Y':'time'})
-        ens_time_year = mod_time.isel(L=leadisel).mean('L').dt.year
-        ens_time_month = mod_time.isel(L=leadisel).mean('L').dt.month.data[0]
-        ens_ts = ens_ts.assign_coords(time=("time",ens_time_year.data))
-        ens_ts = _deduplicate_index(ens_ts, 'time')
+        ens_target_time = mod_time.isel(L=leadisel).mean('L')
+        ens_time_month = _require_single_start_cohort(ens_target_time)
+        ens_ts = ens_ts.assign_coords(time=("time",ens_target_time.dt.year.data))
         obsisel = obs_da.time.dt.month==ens_time_month
-        obs_seas = obs_da.isel(time=obsisel)
+        obs_seas = _drop_identical_duplicate_years(obs_da.isel(time=obsisel))
         if not is_anomaly:
             if climy0 is None or climy1 is None:
                 raise ValueError("climy0 and climy1 must be provided if is_anomaly=False")
             obs_seas = obs_seas - _climatology_mean_by_year(obs_seas, 'time', climy0, climy1)
         obs_seas = obs_seas.assign_coords(time=("time",obs_seas.time.dt.year.data))
-        obs_seas = _deduplicate_index(obs_seas, 'time')
         if (nleadavg>1):
             obs_seas = obs_seas.rolling(time=nleadavg,min_periods=nleadavg, center=True).mean().dropna('time',how='all')
         a,b = xr.align(ens_ts,obs_seas)
@@ -508,11 +544,11 @@ def prepare_skill_seasonal_lead(
     """Align and optionally detrend one seasonal lead for repeated scoring."""
     ens_ts = mod_da.isel(L=lead_index).rename({"Y": "time"})
     ens_time = mod_time.isel(L=lead_index)
+    verification_month = _require_single_start_cohort(ens_time)
     ens_ts = ens_ts.assign_coords(time=("time", ens_time.dt.year.data))
-    ens_ts = _deduplicate_index(ens_ts, "time")
-
-    verification_month = ens_time.dt.month.data[0]
-    obs_seas = obs_da.isel(time=obs_da.time.dt.month == verification_month)
+    obs_seas = _drop_identical_duplicate_years(
+        obs_da.isel(time=obs_da.time.dt.month == verification_month)
+    )
     if not is_anomaly:
         if climy0 is None or climy1 is None:
             raise ValueError(
@@ -524,7 +560,6 @@ def prepare_skill_seasonal_lead(
     obs_seas = obs_seas.assign_coords(
         time=("time", obs_seas.time.dt.year.data)
     )
-    obs_seas = _deduplicate_index(obs_seas, "time")
 
     model_aligned, obs_aligned = xr.align(ens_ts, obs_seas)
     model_aligned = _single_chunk_core_dim(model_aligned, "time")

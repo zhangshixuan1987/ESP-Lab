@@ -71,7 +71,8 @@ Typical E3SM use
     data_dir = "/pscratch/sd/z/zhan391/e3sm_project/E3SMv3_S2D"
     case_prefix = "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_JRA55_FOSIRL"
     members = [f"EN{i:02d}" for i in range(10)]
-    init_tags = data_access.build_init_tags(np.arange(1980, 2015), [5, 11])
+    # One start month per array: skill functions score a single start month.
+    init_tags = data_access.build_init_tags(np.arange(1980, 2015), 11)
 
     ds = data_access.get_monthly_data(
         data_dir=data_dir,

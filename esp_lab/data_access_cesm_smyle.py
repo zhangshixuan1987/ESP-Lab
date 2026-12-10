@@ -64,7 +64,8 @@ Typical CESM-SMYLE use
     field = "TREFHT"
     data_dir = "/global/cfs/cdirs/e3sm/S2S2D/CESM-SMYLE"
     members = [f"EN{i:02d}" for i in range(1, 21)]   # EN01 … EN20
-    init_tags = smyle_access.build_init_tags(range(1980, 2019), [2, 5, 8, 11])
+    # One start month per array: skill functions score a single start month.
+    init_tags = smyle_access.build_init_tags(range(1980, 2019), 11)
 
     ds = smyle_access.get_monthly_data(
         data_dir=data_dir,
@@ -747,7 +748,7 @@ def get_monthly_data(
     >>> from esp_lab import data_access_cesm_smyle as smyle
     >>> data_dir = "/global/cfs/cdirs/e3sm/S2S2D/CESM-SMYLE"
     >>> members = [f"EN{i:02d}" for i in range(1, 11)]   # first 10 members
-    >>> init_tags = smyle.build_init_tags(range(1980, 2019), [2, 5, 8, 11])
+    >>> init_tags = smyle.build_init_tags(range(1980, 2019), 11)  # one start month
     >>> ds = smyle.get_monthly_data(
     ...     data_dir=data_dir,
     ...     members=members,
