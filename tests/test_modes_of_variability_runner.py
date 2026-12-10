@@ -99,7 +99,7 @@ def test_nmme_sst_mask_version_invalidates_only_temperature_fields():
         "domain_mode": "PDO",
         "field": "SST",
         "frequency": "monthly",
-        "obs_product": "HadISST2",
+        "obs_product": "HadISST1.1",
         "obs_var": "sst",
     }
     temperature = json.loads(
@@ -126,7 +126,7 @@ def test_nmme_signature_records_resolved_archive_field():
         "domain_mode": "PDO",
         "field": "SST",
         "frequency": "monthly",
-        "obs_product": "HadISST2",
+        "obs_product": "HadISST1.1",
         "obs_var": "sst",
     }
     temperature = json.loads(
@@ -147,7 +147,7 @@ def test_temperature_index_signature_tracks_projection_mask_algorithm():
         "domain_mode": "AMO",
         "field": "SST",
         "frequency": "monthly",
-        "obs_product": "HadISST2",
+        "obs_product": "HadISST1.1",
         "obs_var": "sst",
     }
     signature = json.loads(
@@ -510,7 +510,7 @@ def test_manifest_merge_preserves_parallel_task_products(tmp_path):
         "field": "SST",
         "frequency": "monthly",
         "domain_mode": "PDO",
-        "obs_product": "HadISST2",
+        "obs_product": "HadISST1.1",
         "obs_var": "sst",
     }
 
@@ -773,7 +773,7 @@ def test_single_model_band_survives_a_member_without_qualifying_leads():
 
 def test_index_signature_covers_observed_basis_and_ocean_mask_but_keeps_defaults():
     sst = {**_settings(), "mode": "PDO", "domain_mode": "PDO", "field": "SST",
-           "frequency": "monthly", "obs_product": "HadISST2", "obs_var": "sst"}
+           "frequency": "monthly", "obs_product": "HadISST1.1", "obs_var": "sst"}
 
     def sig(source, settings, **args):
         return configuration_signature(source, settings, _args(**args), include_mode=True)

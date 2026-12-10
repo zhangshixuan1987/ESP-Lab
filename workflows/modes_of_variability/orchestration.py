@@ -44,7 +44,7 @@ def _base_argv(settings: Mapping[str, object], sources: list[str]) -> list[str]:
         "--obs-dir", str(settings["obs_dir"]),
         "--psl-obs-product", str(settings.get("psl_obs_product", "ERA5")),
         "--psl-obs-var", str(settings.get("psl_obs_var", "psl")),
-        "--ts-obs-product", str(settings.get("ts_obs_product", "HadISST2")),
+        "--ts-obs-product", str(settings.get("ts_obs_product", "HadISST1.1")),
         "--ts-obs-var", str(settings.get("ts_obs_var", "sst")),
         "--eof-strategy", "fixed_obs_projection",
         "--eof-bootstrap-iterations", str(settings.get("eof_bootstrap_iterations", 0)),

@@ -214,7 +214,7 @@ DOWNSTREAM_VARIABLES: dict[str, dict[str, Any]] = {
         "realm": "ocn",
         "family": "atmosphere",
         "label": "sea-surface temperature",
-        "reference": "HadISST2",
+        "reference": "HadISST1.1",
         "units": "degC",
     },
     "H2OSNO": {
@@ -592,7 +592,7 @@ def upstream_sst_paths(
         ))
         observed = (
             diag_root / "observations" / "sst_index" / "timeseries"
-            / "HadISST2_sst_ELI_seas.nc"
+            / "HadISST1.1_sst_ELI_seas.nc"
         )
     else:
         forecast = resolve_year_span_path(base / sst_index_filename(
@@ -600,7 +600,7 @@ def upstream_sst_paths(
         ))
         observed = (
             diag_root / "observations" / "sst_index" / "timeseries"
-            / f"HadISST2_sst_{index_name}SST_seas.nc"
+            / f"HadISST1.1_sst_{index_name}SST_seas.nc"
         )
     return forecast, observed
 

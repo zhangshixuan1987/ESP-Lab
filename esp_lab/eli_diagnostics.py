@@ -375,12 +375,12 @@ def ensure_eli_inputs(
 ) -> list[list[str]]:
     """Build the ELI and regional SST-index files an ELI notebook needs.
 
-    ``obs_files`` maps an index (``"ELI"``, ``"Nino3.4"``) to its HadISST2
+    ``obs_files`` maps an index (``"ELI"``, ``"Nino3.4"``) to its HadISST1.1
     files; ``model_files`` maps a cache tag (``"CESM-SMYLE"`` or an E3SM tag
     such as ``"JRA55_FOSIRL"``) to the same kind of mapping. ``mode`` follows
     the notebooks' ``derivation_mode``: ``"auto"`` builds only sources with a
     missing file, ``"rebuild"`` regenerates every source, ``"require"`` never
-    builds. HadISST2 and CESM-SMYLE indices (and regridded E3SM indices) come
+    builds. HadISST1.1 and CESM-SMYLE indices (and regridded E3SM indices) come
     from ``run_process_sst_index.py``; native E3SM ELI from
     ``run_process_native_eli.py``. Raises ``FileNotFoundError`` listing every
     file still missing afterwards, and returns the commands that were run.

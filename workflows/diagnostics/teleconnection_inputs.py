@@ -59,7 +59,7 @@ ATMOSPHERIC_VARIABLES: dict[str, dict[str, Any]] = {
     },
     "SST": {
         "realm": "ocn", "model_field": "timeMonthly_avg_activeTracers_temperature",
-        "obs_product": "HadISST2", "obs_field": "sst", "obs_years": (1979, 2022),
+        "obs_product": "HadISST1.1", "obs_field": "sst", "obs_years": (1979, 2022),
         "model_convert": lambda da: no_unit_conversion(da, units=r"$^\circ$C"),
         "obs_convert": lambda da: no_unit_conversion(da, units=r"$^\circ$C"),
     },

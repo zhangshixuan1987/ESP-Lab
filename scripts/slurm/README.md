@@ -14,7 +14,7 @@ bash scripts/slurm/nmme_cross_source_test.slurm
    `scripts/run_process_modes_of_variability.py` builds each model's mode
    indices. Each model's lead-dependent drift is removed with that model's own
    climatology, and its anomalies are projected onto the fixed observed EOF
-   (HadISST2 for SST modes, ERA5 for pressure modes).
+   (HadISST1.1 for SST modes, ERA5 for pressure modes).
 2. **Render** (after step 1): `scripts/render_nmme_comparison.py` scores
    E3SM-FOSIRL, E3SM-Reanalysis and NMME over the NMME start years with the same
    skill function and draws ACC/nRMSE against lead.

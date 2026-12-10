@@ -84,7 +84,7 @@ def domain_area(area, domain):
 
 
 def _observation_files(settings, variable):
-    """Reference files: an explicit pattern (e.g. HadISST2 sic, EN4, C3S) or a product under the obs root."""
+    """Reference files: an explicit pattern (e.g. HadISST1.1 sic, EN4, C3S) or a product under the obs root."""
     if variable.get('obs_path_pattern'):
         import glob
         files = sorted(glob.glob(str(variable['obs_path_pattern'])))

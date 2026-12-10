@@ -112,7 +112,7 @@ def test_align_common_mode_products_rejects_grid_mismatch():
 
 def test_align_common_mode_products_rejects_reference_mismatch():
     with pytest.raises(ValueError, match="Incompatible fixed reference"):
-        align_common_mode_products({"e3sm": _product(), "nmme": _product(reference="HadISST2")})
+        align_common_mode_products({"e3sm": _product(), "nmme": _product(reference="HadISST1.1")})
 
 
 def test_build_common_skill_cache_records_shared_cohort_and_coverage():

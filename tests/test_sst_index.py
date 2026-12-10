@@ -277,7 +277,7 @@ def test_output_cache_tracks_climatology_years(tmp_path):
 
 
 def test_output_cache_rejects_all_missing_roni(tmp_path):
-    path = tmp_path / "HadISST2_sst_RONISST_mon.nc"
+    path = tmp_path / "HadISST1.1_sst_RONISST_mon.nc"
     dataset = xr.Dataset(
         {
             "sst": xr.DataArray(
@@ -447,7 +447,7 @@ def test_main_skill_figure_has_one_observed_reference():
     """PSL is a reference choice, not extra dotted lines on the main figure."""
     plotting = cell_with(SKILL_PLOT)
     assert "vs PSL\")" not in plotting
-    settings = cell_with('SST_INDEX_REFERENCE = "HadISST2"')
+    settings = cell_with('SST_INDEX_REFERENCE = "HadISST1.1"')
     assert '"PSL"      - NOAA PSL published index files' in settings
     assert 'reference=SST_INDEX_REFERENCE' in cell_with("Skill computation (all cases) against the selected observed reference")
 
@@ -518,7 +518,7 @@ def test_smyle_cache_rejects_missing_consumed_metrics(tmp_path, missing):
     if missing:
         names.remove(missing)
     ds = xr.Dataset({name: xr.DataArray(1.) for name in names},
-                    coords={'seasonal_L': [3, 6, 9, 12, 15, 18, 21], 'reference': ['HadISST2']},
+                    coords={'seasonal_L': [3, 6, 9, 12, 15, 18, 21], 'reference': ['HadISST1.1']},
                     attrs=dict(skill_cache_version=5, verification_start=1981, verification_end=2011,
                                climatology_start=1981, climatology_end=2010, region='AtlMDR',
                                input_inventory_identity='test', detrend=1, init_months='5,11'))
@@ -530,7 +530,7 @@ def test_smyle_cache_rejects_missing_consumed_metrics(tmp_path, missing):
               SST_SKILL_CACHE_VERSION=5, skill_year0=1981, skill_year1=2011, climy0=1981, climy1=2010,
               cfg=SimpleNamespace(region_name='AtlMDR', init_months=[5, 11]),
               smyle_input_identity='test', WORKFLOW_SETTINGS={'skill': {'detrend': True}},
-              psl_sst_index_reference_available=False, SST_INDEX_REFERENCE="HadISST2")
+              psl_sst_index_reference_available=False, SST_INDEX_REFERENCE="HadISST1.1")
     exec(compile(ast.Module(body=[node], type_ignores=[]), 'smyle_cache_cell', 'exec'), ns)
     assert ns['smyle_skill_cache_exists'] == (missing is None)
 

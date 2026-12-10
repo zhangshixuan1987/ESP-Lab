@@ -182,7 +182,7 @@ def test_add_reference_sensitivity_adds_deltas_and_robust_metrics():
             "corr": (("reference", "L"), [[0.5, 0.2], [0.3, 0.4]]),
             "rmse": (("reference", "L"), [[1.0, 1.1], [1.2, 0.9]]),
         },
-        coords={"reference": ["HadISST2", "PSL"], "L": [3, 6]},
+        coords={"reference": ["HadISST1.1", "PSL"], "L": [3, 6]},
     )
 
     out = index_reference_skill.add_reference_sensitivity(skill)
@@ -216,7 +216,7 @@ def test_compute_reference_skill_accepts_raw_and_anomaly_references():
         model,
         model_time,
         {
-            "HadISST2": (local_raw, False),
+            "HadISST1.1": (local_raw, False),
             "PSL": (psl_anom, True),
         },
         2000,
@@ -224,7 +224,7 @@ def test_compute_reference_skill_accepts_raw_and_anomaly_references():
         detrend=False,
     )
 
-    assert list(skill.reference.values) == ["HadISST2", "PSL"]
+    assert list(skill.reference.values) == ["HadISST1.1", "PSL"]
     assert np.all(np.isfinite(skill["corr"].values))
     assert float(skill["corr"].min()) > 0.98
 

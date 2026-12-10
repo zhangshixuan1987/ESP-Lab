@@ -50,7 +50,7 @@ starts and the all-start monthly average.
 
 ![Regional SST ACC and nRMSE, global](gallery/regional_sst_global.jpg)
 
-Niño3.4 index ACC (left) and normalized RMSE (right) against HadISST2, with CESM-SMYLE and
+Niño3.4 index ACC (left) and normalized RMSE (right) against HadISST1.1, with CESM-SMYLE and
 the NMME multi-model range as benchmarks; dotted lines verify against the NOAA PSL index
 instead.
 

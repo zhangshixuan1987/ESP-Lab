@@ -57,7 +57,7 @@ def test_upstream_eli_paths_support_regridded_and_native_caches(tmp_path):
     assert native == (
         tmp_path / "4DEnVarOcn/sst_index/timeseries/4DEnVarOcn_init11_ELI_native_y1980-2011_N10_M24_seas.nc"
     )
-    assert observed == tmp_path / "observations/sst_index/timeseries/HadISST2_sst_ELI_seas.nc"
+    assert observed == tmp_path / "observations/sst_index/timeseries/HadISST1.1_sst_ELI_seas.nc"
     assert native_observed == observed
     assert "ELI" in telecon.SUPPORTED_UPSTREAM_INDICES
 

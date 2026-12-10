@@ -254,7 +254,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--eof-reference-source",
         "--eof_reference_source",
-        choices=("obs", "era5", "hadisst2"),
+        choices=("obs", "era5", "hadisst1.1"),
         default="obs",
         help=(
             "Source used to define the fixed EOF basis. Currently this maps to "
@@ -376,7 +376,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--psl-obs-product", default="ERA5")
     parser.add_argument("--psl-obs-var", default="psl")
-    parser.add_argument("--ts-obs-product", default="HadISST2")
+    parser.add_argument("--ts-obs-product", default="HadISST1.1")
     parser.add_argument("--ts-obs-var", default="sst")
     parser.add_argument("--obs-start-year", type=int, default=1979)
     parser.add_argument("--obs-end-year", type=int, default=2019)
@@ -711,7 +711,7 @@ def mode_settings(mode: str, psl_frequency: str = "seasonal") -> dict[str, objec
         "field": field,
         "archive_field": "PSL" if field == "PSL" else "TS",
         "frequency": psl_frequency if field == "PSL" else "monthly",
-        "obs_product": "ERA5" if field == "PSL" else "HadISST2",
+        "obs_product": "ERA5" if field == "PSL" else "HadISST1.1",
         "obs_var": "psl" if field == "PSL" else "sst",
         "units": "hPa" if field == "PSL" else "degC",
     }
@@ -2148,7 +2148,7 @@ def product_paths(
     init_token = "" if init_month is None else f"_init{init_month:02d}"
     if source == "obs":
         # Observed products share the observations/ tree; files keep the
-        # product prefix (e.g. era5_*, hadisst2_*).
+        # product prefix (e.g. era5_*, hadisst1.1_*).
         source_dir = "observations"
         source_name = str(settings["obs_product"]).lower()
     else:

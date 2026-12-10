@@ -152,7 +152,7 @@ Within each experiment or multi-model directory, subdirectories partition datase
 | **Modes of Var** | `<source>/modes_variability/{fields,modes,regression_patterns,skill}/` | Skill: `{source}_init{MM}_{MODE}_eof_skill_eofref{y0}_{y1}_init{y0}_{y1}_clim{c0}_{c1}_..._detrend.nc` |
 | **SST & ELI indices** | `<source>/sst_index/timeseries/`<br>`multimodel/eli/` | `{source}_init{MM}_TS_y{start}-{end}_N{members}_M{leads}_{INDEX}SST_{mon,seas}.nc`<br>`{source}_init{MM}_ELI[_native]_y{start}-{end}_N{members}_M{leads}[_seas].nc`, `eli_multimodel_skill_{start}_{end}.nc` |
 | **Initial Shock** | `<source>/initial_shock/metrics/{realm}/{FIELD}/`<br>`multimodel/initial_shock/tables/` | `{source}_init{MM}_{start}_{end}.nc` *(e.g., `JRA55_FOSIRL_init05_1980_2011.nc`)* |
-| **Tropical Cyclones** | `<source>/tc_track/` | `{source}_tc_lead_track_density[_enso_regression]_{case_prefix}_set3_{start}_{end}[_hadisst2].nc` |
+| **Tropical Cyclones** | `<source>/tc_track/` | `{source}_tc_lead_track_density[_enso_regression]_{case_prefix}_set3_{start}_{end}[_hadisst1.1].nc` |
 
 Every file name starts with its folder's source name (`JRA55_FOSIRL`, `Reanalysis`, `4DEnVarOcn`, `CESM-SMYLE`, `NMME`, or an observation product such as `ERA5`), the initialization month is its own `_init{MM}_` token, and names carry no provenance hashes: provenance lives in NetCDF attributes and a stale cache is rebuilt in place.
 

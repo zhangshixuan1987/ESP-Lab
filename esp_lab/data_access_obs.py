@@ -12,17 +12,30 @@ import xarray as xr
 DEFAULT_OBS_DIR = "/global/cfs/cdirs/e3sm/e3sm_diags/obs_for_e3sm_diags/time-series/"
 
 
+# Products stored under a folder of a different name in the shared archive.
+# HadISST1.1 (2026-12-10): Met Office HadISST 1.1 monthly means, 1870-01 to
+# 2026-09, land missing, built into the archive's ``HadISST2/`` folder by its
+# ``run_reform_time.bash``. That folder held the PCMDI-AMIP 1.1.9
+# boundary-condition SST until then (kept in ``HadISST2/backup.20261210/``).
+OBS_PRODUCT_DIRS: Dict[str, str] = {
+    "HadISST1.1": "HadISST2",
+}
+
 # Products whose file-name prefix differs from the variable stored inside.
 # {product: {variable: file_prefix}}. The shared archive is read-only, so the
 # mapping lives here rather than in renamed files.
 #
-# HadISST2 (2026-11-13): the project archive provides ``tos_186901_202212.nc``
-# holding variable ``sst`` in degC (and ``ts_186901_202212.nc`` = sst + 273.15
-# in K). The lookup is strict: requesting HadISST2 ``sst`` must never fall
-# back to the Kelvin ``ts_*`` file.
+# HadISST1.1: ``tos_<period>.nc`` holds variable ``sst`` in degC, and
+# ``ts_<period>.nc`` the same field in K. The lookup is strict: requesting
+# HadISST1.1 ``sst`` must never fall back to the Kelvin ``ts_*`` file.
 OBS_FILE_PREFIX_ALIASES: Dict[str, Dict[str, str]] = {
-    "HadISST2": {"sst": "tos"},
+    "HadISST1.1": {"sst": "tos"},
 }
+
+
+def obs_product_dir(product: str) -> str:
+    """Return the archive folder name that holds ``product``."""
+    return OBS_PRODUCT_DIRS.get(str(product), str(product))
 
 
 def obs_file_prefix(product: Optional[str], variable: Optional[str]) -> Optional[str]:
@@ -35,7 +48,7 @@ def obs_file_prefix(product: Optional[str], variable: Optional[str]) -> Optional
 def obs_file_pattern(obs_root: Union[str, Path], product: str, variable: str) -> str:
     """Glob pattern ``<obs_root>/<product>/<prefix>_*.nc`` for a product variable."""
     root = str(obs_root).rstrip("/")
-    return f"{root}/{product}/{obs_file_prefix(product, variable)}_*.nc"
+    return f"{root}/{obs_product_dir(product)}/{obs_file_prefix(product, variable)}_*.nc"
 
 
 # Default mapping from common E3SM model variable names to CMIP6 CMOR names
@@ -83,7 +96,7 @@ def _validate_path_arg(name: str, value: str) -> None:
     Validate that a path-related argument is a string.
 
     This mainly guards against accidental tuple creation from notebook code like:
-        product = "HadISST2",
+        product = "HadISST1.1",
     """
     if not isinstance(value, str):
         raise TypeError(f"{name} must be a string, got {type(value).__name__}: {value!r}")
@@ -662,7 +675,7 @@ def find_obs_file(
 
     _validate_path_arg("product", product)
 
-    obs_path = obs_root / product
+    obs_path = obs_root / obs_product_dir(product)
     if not obs_path.exists():
         raise FileNotFoundError(f"Product directory does not exist: {obs_path}")
 

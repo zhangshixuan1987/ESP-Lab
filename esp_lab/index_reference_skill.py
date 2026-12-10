@@ -35,7 +35,7 @@ PSL_INDEX_FILES: Dict[str, str] = {
     "PACWRAMPOOL": "pacwarmpool.ERSSTv5.PSL.csv",
 }
 
-DEFAULT_REFERENCE_ORDER: Tuple[str, str] = ("HadISST2", "PSL")
+DEFAULT_REFERENCE_ORDER: Tuple[str, str] = ("HadISST1.1", "PSL")
 
 
 def default_external_dir() -> Path:
@@ -366,7 +366,7 @@ def compute_reference_skill(
 def add_reference_sensitivity(
     skill: xr.Dataset,
     *,
-    primary: str = "HadISST2",
+    primary: str = "HadISST1.1",
     secondary: str = "PSL",
 ) -> xr.Dataset:
     """Add PSL-minus-primary deltas and conservative robust metrics."""

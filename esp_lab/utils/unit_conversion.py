@@ -21,14 +21,14 @@ def convert_kelvin_to_celsius(data):
 
 
 # Model surface temperature (TS) standing in for SST: over sea ice TS is the ice
-# surface temperature, while SST references such as HadISST2 hold
+# surface temperature, while SST references such as HadISST1.1 hold
 # sea-ice-covered ocean at -1.8 C, so TS is capped there the same way.
 SEA_ICE_SST_DEGC = -1.8
 SST_FROM_TS_VERSION = "ts_capped_at_sea_ice_sst_v1"
 
 
 def cap_sst_at_sea_ice_value(data):
-    """Raise SST (degC) below the sea-ice value to it, as HadISST2 does."""
+    """Raise SST (degC) below the sea-ice value to it, as HadISST1.1 does."""
     capped = data.where(data.isnull() | (data >= SEA_ICE_SST_DEGC), SEA_ICE_SST_DEGC)
     capped.attrs = dict(data.attrs)
     return capped

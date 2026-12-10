@@ -76,7 +76,7 @@ def test_eli_notebook_uses_explicit_compact_figure_layouts():
     assert 'values = eli_seas_dd[model][month].sel(L=lead)' in source
     assert 'score = seasonal_skill[model][month].sel(L=lead)' in source
     assert 'nmme_eli_seas_timeseries[month]["values"].sel(L=lead)' in source
-    assert 'label="HadISST2"' in source
+    assert 'label="HadISST1.1"' in source
     assert 'NMME_STYLE = {"label": "NMME"' in source
     assert '"title": f"{INDEX} Seasonal Skill Scores | Forecasts started {START_YEAR}–{END_YEAR}"' in source
     assert "Forecasts started {nmme_year0}–{nmme_year1} (years shared with NMME)" in source
@@ -291,7 +291,7 @@ def _eli_input_kwargs(tmp_path, **overrides):
     kwargs = dict(
         mode="auto",
         diag_root=tmp_path,
-        obs_files={"ELI": [obs / "HadISST2_sst_ELI_seas.nc"]},
+        obs_files={"ELI": [obs / "HadISST1.1_sst_ELI_seas.nc"]},
         model_files={
             "CESM-SMYLE": {"ELI": [tmp_path / "CESM-SMYLE" / "smyle_eli.nc"]},
             "JRA55_FOSIRL": {"ELI": [tmp_path / "JRA55_FOSIRL" / "fosirl_eli.nc"]},
@@ -352,7 +352,7 @@ def test_ensure_eli_inputs_rebuilds_outdated_sst_preparation(tmp_path):
 
     commands = eli_diagnostics.ensure_eli_inputs(runner=lambda *a, **k: None, **kwargs)
 
-    # The outdated HadISST2 file is rebuilt; the current CESM-SMYLE file and the
+    # The outdated HadISST1.1 file is rebuilt; the current CESM-SMYLE file and the
     # native E3SM ELI (ocean-only MPAS SST, no land mask) are kept.
     assert len(commands) == 1
     assert commands[0][commands[0].index("--sources") + 1] == "obs"
@@ -378,7 +378,7 @@ def test_ensure_eli_inputs_smyle_and_nino34_commands(tmp_path):
     kwargs = _eli_input_kwargs(
         tmp_path,
         mode="rebuild",
-        obs_files={"Nino3.4": [tmp_path / "obs" / "HadISST2_sst_Nino3.4SST_mon.nc"]},
+        obs_files={"Nino3.4": [tmp_path / "obs" / "HadISST1.1_sst_Nino3.4SST_mon.nc"]},
         model_files={
             "CESM-SMYLE": {"ELI": [tmp_path / "s_eli.nc"], "Nino3.4": [tmp_path / "s_n34.nc"]},
             "JRA55_FOSIRL": {"ELI": [tmp_path / "f_eli.nc"], "Nino3.4": [tmp_path / "f_n34.nc"]},
@@ -413,7 +413,7 @@ def test_ensure_eli_inputs_require_mode_never_builds(tmp_path):
     def runner(*args, **kwargs):
         raise AssertionError("require mode must not run a processor")
 
-    with pytest.raises(FileNotFoundError, match="HadISST2_sst_ELI_seas.nc"):
+    with pytest.raises(FileNotFoundError, match="HadISST1.1_sst_ELI_seas.nc"):
         eli_diagnostics.ensure_eli_inputs(runner=runner, **kwargs)
 
 

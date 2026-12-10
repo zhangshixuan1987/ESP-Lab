@@ -131,7 +131,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--obs-outdir",
         default=str(OBS_DIAG_DIR / "sst_index" / "timeseries"),
-        help="Output directory for HadISST2 SST index files.",
+        help="Output directory for HadISST1.1 SST index files.",
     )
     p.add_argument(
         "--smyle-benchmark-dir", default=str(CESM_SMYLE_DIAG_DIR),
@@ -598,13 +598,13 @@ def process_e3sm(args: argparse.Namespace) -> None:
 
 
 def process_obs(args: argparse.Namespace) -> None:
-    LOG.info("Processing Observations (HadISST2) regional SST Indices...")
+    LOG.info("Processing Observations (HadISST1.1) regional SST Indices...")
     outdir = Path(args.obs_outdir)
     fixed_dir = OBS_DIAG_DIR / "fixed"
     fixed_dir.mkdir(parents=True, exist_ok=True)
 
     obs_dir = "/global/cfs/cdirs/e3sm/e3sm_diags/obs_for_e3sm_diags/time-series"
-    obs_product = "HadISST2"
+    obs_product = "HadISST1.1"
     obs_var = "sst"
     obs_yrs = 1869
     obs_yre = 2022
@@ -711,24 +711,24 @@ def process_obs(args: argparse.Namespace) -> None:
 
     for r in args.regions:
         if r == "ELI":
-            outfile_seas = outdir / "HadISST2_sst_ELI_seas.nc"
+            outfile_seas = outdir / "HadISST1.1_sst_ELI_seas.nc"
             if args.force or not _output_is_current(outfile_seas, args):
                 ds_seas = all_seas[r].to_dataset()
                 ds_seas["time"] = time_seas
-                ds_seas.attrs["source_grid"] = "HadISST2 lat/lon"
+                ds_seas.attrs["source_grid"] = "HadISST1.1 lat/lon"
                 _safe_to_netcdf(ds_seas, outfile_seas, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                 LOG.info(f"Saved Obs seasonal ELI: {outfile_seas}")
 
-            outfile_mon = outdir / "HadISST2_sst_ELI_mon.nc"
+            outfile_mon = outdir / "HadISST1.1_sst_ELI_mon.nc"
             if args.force or not _output_is_current(outfile_mon, args):
                 ds_mon = all_mon[r].to_dataset()
                 ds_mon["time"] = time_mon
-                ds_mon.attrs["source_grid"] = "HadISST2 lat/lon"
+                ds_mon.attrs["source_grid"] = "HadISST1.1 lat/lon"
                 _safe_to_netcdf(ds_mon, outfile_mon, encoding={"eli": {"zlib": True, "complevel": 1, "dtype": "float32"}}, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
                 LOG.info(f"Saved Obs monthly ELI: {outfile_mon}")
             continue
 
-        outfile_seas = outdir / f"HadISST2_sst_{r}SST_seas.nc"
+        outfile_seas = outdir / f"HadISST1.1_sst_{r}SST_seas.nc"
         if args.force or not _output_is_current(outfile_seas, args):
             ds_seas = all_seas[r].rename("sst").to_dataset()
             ds_seas["time"] = time_seas
@@ -743,7 +743,7 @@ def process_obs(args: argparse.Namespace) -> None:
             _safe_to_netcdf(ds_seas, outfile_seas, sst_land_mask=args.sst_land_mask, climatology=(args.climy0, args.climy1))
             LOG.info(f"Saved Obs seasonal index for {r}: {outfile_seas}")
 
-        outfile_mon = outdir / f"HadISST2_sst_{r}SST_mon.nc"
+        outfile_mon = outdir / f"HadISST1.1_sst_{r}SST_mon.nc"
         if args.force or not _output_is_current(outfile_mon, args):
             ds_mon = all_mon[r].rename("sst").to_dataset()
             ds_mon["time"] = time_mon

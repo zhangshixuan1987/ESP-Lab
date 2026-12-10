@@ -16,7 +16,7 @@
 #
 # Step 1 (array, one task per NMME model): run_process_modes_of_variability.py
 #   builds each model's mode indices, with that model's own drift removed and
-#   projected onto the fixed HadISST2/ERA5 EOF.
+#   projected onto the fixed HadISST1.1/ERA5 EOF.
 # Step 2 (after step 1): render_nmme_comparison.py scores FOSIRL, Reanalysis
 #   and NMME over the NMME start years and draws the figures: NMME line = skill
 #   of the equal-weight multi-model forecast, band = min-max across models.

@@ -96,7 +96,7 @@ def _sst_source(info, index, read_roots, init_month):
 
 
 def _sst_obs(index, read_roots):
-    path = next((p for p in (root / "observations" / "sst_index" / "timeseries" / f"HadISST2_sst_{index}SST_seas.nc"
+    path = next((p for p in (root / "observations" / "sst_index" / "timeseries" / f"HadISST1.1_sst_{index}SST_seas.nc"
                              for root in read_roots) if p.is_file()), None)
     return _read(path, "sst")[0] if path else None
 

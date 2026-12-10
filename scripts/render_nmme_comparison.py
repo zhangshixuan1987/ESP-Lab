@@ -2,7 +2,7 @@
 """Compare E3SM mode skill with NMME over one NMME cohort.
 
 Reads mode-index products written by ``run_process_modes_of_variability.py``:
-E3SM cases and the HadISST2/ERA5 reference from ``--diag-root`` (read only) and
+E3SM cases and the HadISST1.1/ERA5 reference from ``--diag-root`` (read only) and
 NMME from one or more ``--nmme-root`` folders (one per model, as the Slurm
 template writes them, or one multi-model folder). For each mode and start month
 it writes a skill file, a figure, and a one-line-per-lead summary table:

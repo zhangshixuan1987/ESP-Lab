@@ -34,7 +34,7 @@ LOG = logging.getLogger(__name__)
 PRODUCT_CONFIGURATION_SCHEMA = 6
 # Observed product (indexed by "field is PSL") and SST ocean mask that products
 # built before these settings were recorded in signatures used.
-DEFAULT_OBS_IDENTITY = {True: ["ERA5", "psl"], False: ["HadISST2", "sst"]}
+DEFAULT_OBS_IDENTITY = {True: ["ERA5", "psl"], False: ["HadISST1.1", "sst"]}
 DEFAULT_SST_OCEAN_MASK = [0.5, "110m"]
 
 
@@ -802,8 +802,8 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--eof-bootstrap-confidence must lie between 0 and 1.")
     if getattr(args, "eof_strategy", "fixed_obs_projection") not in {"fixed_obs_projection", "conventional"}:
         raise ValueError("--eof-strategy must be 'fixed_obs_projection' or 'conventional'.")
-    if getattr(args, "eof_reference_source", "obs") not in {"obs", "era5", "hadisst2"}:
-        raise ValueError("--eof-reference-source must be one of obs, era5, hadisst2.")
+    if getattr(args, "eof_reference_source", "obs") not in {"obs", "era5", "hadisst1.1"}:
+        raise ValueError("--eof-reference-source must be one of obs, era5, hadisst1.1.")
     if not 0 < getattr(args, "regression_confidence", 0.95) < 1:
         raise ValueError("--regression-confidence must lie between 0 and 1.")
     if not 0 <= getattr(args, "sst_ocean_mask_min_valid_fraction", 0.5) <= 1:
