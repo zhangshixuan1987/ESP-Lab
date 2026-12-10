@@ -691,6 +691,35 @@ def file_dict(
     return filepaths
 
 
+def common_member_labels(
+    member_groups: List[List[str]],
+    valid_inits: List[str],
+    requested: List[str],
+) -> List[str]:
+    """Return the member labels shared by every initialization.
+
+    ``open_mfdataset`` stacks the file groups by position, so every
+    initialization must hold the same members in the same order. Raise
+    when they do not, and warn when fewer members than requested remain.
+    """
+    if not member_groups:
+        return []
+    first = list(member_groups[0])
+    if any(list(group) != first for group in member_groups[1:]):
+        detail = "; ".join(
+            f"{init}: {list(group)}" for init, group in zip(valid_inits, member_groups)
+        )
+        raise ValueError(
+            "Members differ across initializations: " + detail + ". "
+            "Use require_all_members=True or request a member set common "
+            "to all initializations."
+        )
+    if first != list(requested):
+        missing = [m for m in requested if m not in first]
+        warnings.warn(f"Loaded members {first}; requested {list(requested)} (missing {missing}).")
+    return first
+
+
 def nested_file_list_by_init(
     data_dir: str,
     case_prefix: str,
@@ -783,6 +812,40 @@ def nested_file_list_by_init(
     ValueError
         If verify_coverage=True and nlead is not provided.
     """
+    files, _, valid_inits = _nested_files_and_members_by_init(
+        data_dir=data_dir,
+        case_prefix=case_prefix,
+        members=members,
+        init_tags=init_tags,
+        field=field,
+        realm=realm,
+        grid=grid,
+        freq=freq,
+        ts_split=ts_split,
+        require_all_members=require_all_members,
+        verify_field_name=verify_field_name,
+        verify_coverage=verify_coverage,
+        nlead=nlead,
+    )
+    return files, valid_inits
+
+
+def _nested_files_and_members_by_init(
+    data_dir: str,
+    case_prefix: str,
+    members: List[str],
+    init_tags: List[str],
+    field: str,
+    realm: str = "atm",
+    grid: str = "180x360_aave",
+    freq: str = "monthly",
+    ts_split: str = "2yr",
+    require_all_members: bool = True,
+    verify_field_name: bool = True,
+    verify_coverage: bool = False,
+    nlead: Optional[int] = None,
+) -> Tuple[List[List[str]], List[List[str]], List[str]]:
+    """Like nested_file_list_by_init, also returning member names [init][member]."""
     if not members:
         raise ValueError("members list must not be empty.")
     if not init_tags:
@@ -806,10 +869,12 @@ def nested_file_list_by_init(
     }
 
     nested_files: List[List[str]] = []
+    nested_members: List[List[str]] = []
     valid_inits: List[str] = []
 
     for init_tag in init_tags:
         files_this_init: List[str] = []
+        members_this_init: List[str] = []
 
         for member in members:
             member_files = member_file_dicts[member]
@@ -825,10 +890,12 @@ def nested_file_list_by_init(
                     continue
 
             files_this_init.append(path)
+            members_this_init.append(member)
 
         if require_all_members:
             if len(files_this_init) == len(members):
                 nested_files.append(files_this_init)
+                nested_members.append(members_this_init)
                 valid_inits.append(init_tag)
             elif len(files_this_init) > 0:
                 warnings.warn(
@@ -840,11 +907,12 @@ def nested_file_list_by_init(
         else:
             if len(files_this_init) > 0:
                 nested_files.append(files_this_init)
+                nested_members.append(members_this_init)
                 valid_inits.append(init_tag)
             else:
                 warnings.warn(f"init_tag={init_tag}: no files found for any member; skipping.")
 
-    return nested_files, valid_inits
+    return nested_files, nested_members, valid_inits
 
 
 def get_monthly_data(
@@ -944,7 +1012,7 @@ def get_monthly_data(
         )
 
     if resolved_files is None:
-        file_list, valid_inits = nested_file_list_by_init(
+        file_list, member_groups, valid_inits = _nested_files_and_members_by_init(
             data_dir=data_dir,
             case_prefix=case_prefix,
             members=members,
@@ -965,10 +1033,13 @@ def get_monthly_data(
             raise ValueError(
                 "resolved_files must contain one file group per initialization tag"
             )
-        if require_all_members and any(len(group) != len(members) for group in file_list):
+        # Resolved groups carry no member names, so they are labelled by
+        # position; that is only valid when every member is present.
+        if any(len(group) != len(members) for group in file_list):
             raise ValueError(
                 "Each resolved_files group must contain every requested member"
             )
+        member_groups = [list(members) for _ in file_list]
         valid_inits = list(init_tags)
 
     if not file_list:
@@ -976,6 +1047,9 @@ def get_monthly_data(
             f"No files found for field={field}, case_prefix={case_prefix}, "
             f"realm={realm}, grid={grid}, freq={freq}, ts_split={ts_split}"
         )
+    # Check before opening: differing member sets otherwise surface as an
+    # opaque open_mfdataset hypercube error.
+    member_labels = common_member_labels(member_groups, valid_inits, members)
 
     open_kwargs = dict(
         combine="nested",
@@ -1002,13 +1076,7 @@ def get_monthly_data(
 
     opened = ds
     ds = ds.assign_coords(Y=("Y", valid_inits))
-    n_members_loaded = ds.sizes["M"]
-    if n_members_loaded != len(members):
-        warnings.warn(
-            f"Loaded {n_members_loaded} member(s) but {len(members)} were requested. "
-            "This can happen when require_all_members=False and some members are missing."
-        )
-    ds = ds.assign_coords(M=("M", members[:n_members_loaded]))
+    ds = ds.assign_coords(M=("M", member_labels))
     ds = ds.transpose("Y", "L", "M", ...)
     # Y and L are authoritative.  Reconstruct time after multi-file concat so
     # a lazily combined source time variable cannot become detached from its

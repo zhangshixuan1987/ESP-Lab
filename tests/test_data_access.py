@@ -417,7 +417,7 @@ def test_get_monthly_data_uses_resolved_files_without_archive_discovery(monkeypa
             coords={"L": [1, 2]},
         )
 
-    monkeypatch.setattr(data_access_e3sm, "nested_file_list_by_init", forbid_discovery)
+    monkeypatch.setattr(data_access_e3sm, "_nested_files_and_members_by_init", forbid_discovery)
     monkeypatch.setattr(data_access_e3sm.xr, "open_mfdataset", fake_open_mfdataset)
 
     result = data_access_e3sm.get_monthly_data(
@@ -432,6 +432,86 @@ def test_get_monthly_data_uses_resolved_files_without_archive_discovery(monkeypa
 
     assert result.sizes == {"Y": 1, "L": 2, "M": 1}
     assert result.Y.values.tolist() == ["2000050100"]
+
+
+def _fake_member_archive(monkeypatch, module, present):
+    """Patch discovery so ``present[init]`` lists the members found per init.
+
+    Each fake file holds its member index as data, so the test can check
+    that the M label matches the data stacked under it.
+    """
+    def fake_file_dict(*, member, **kwargs):
+        return {
+            init: f"/archive/{init}/{member}/{member}.nc"
+            for init, members in present.items() if member in members
+        }
+
+    opened = []
+
+    def fake_open_mfdataset(files, **kwargs):
+        opened.append(files)
+        data = np.array([
+            [[float(Path(f).stem[2:])] * 2 for f in group] for group in files
+        ])
+        return xr.Dataset(
+            {"TS": (("Y", "M", "L"), data)}, coords={"L": [1, 2]}
+        )
+
+    monkeypatch.setattr(module, "file_dict", fake_file_dict)
+    monkeypatch.setattr(module.xr, "open_mfdataset", fake_open_mfdataset)
+    return opened
+
+
+def _load_partial(module, members, init_tags):
+    kwargs = dict(
+        data_dir="/archive", members=members, init_tags=init_tags,
+        field="TS", nlead=2, require_all_members=False,
+    )
+    if module is data_access_e3sm:
+        kwargs["case_prefix"] = "case"
+    return module.get_monthly_data(**kwargs)
+
+
+@pytest.mark.parametrize("module", [data_access_e3sm, smyle])
+def test_partial_members_are_labelled_from_discovered_files(monkeypatch, module):
+    inits = ["2000050100", "2001050100"]
+    _fake_member_archive(
+        monkeypatch, module, {init: ["EN02", "EN03"] for init in inits}
+    )
+
+    with pytest.warns(UserWarning, match="missing \\['EN01'\\]"):
+        result = _load_partial(module, ["EN01", "EN02", "EN03"], inits)
+
+    assert result.M.values.tolist() == ["EN02", "EN03"]
+    np.testing.assert_array_equal(
+        result.TS.isel(Y=0, L=0).values, [2.0, 3.0]
+    )
+
+
+@pytest.mark.parametrize("module", [data_access_e3sm, smyle])
+def test_differing_member_sets_fail_before_opening(monkeypatch, module):
+    opened = _fake_member_archive(monkeypatch, module, {
+        "2000050100": ["EN01", "EN02"],
+        "2001050100": ["EN02", "EN03"],
+    })
+
+    with pytest.raises(ValueError, match="Members differ across initializations"):
+        _load_partial(module, ["EN01", "EN02", "EN03"], ["2000050100", "2001050100"])
+    assert opened == []
+
+
+def test_resolved_files_reject_partial_member_groups(monkeypatch):
+    monkeypatch.setattr(
+        data_access_e3sm.xr, "open_mfdataset",
+        lambda *a, **k: pytest.fail("open_mfdataset should not be reached"),
+    )
+    with pytest.raises(ValueError, match="every requested member"):
+        data_access_e3sm.get_monthly_data(
+            data_dir="/archive", case_prefix="case",
+            members=["EN00", "EN01"], init_tags=["2000050100"],
+            field="TWS", nlead=2, require_all_members=False,
+            resolved_files=[["/archive/case/EN01/TWS.nc"]],
+        )
 
 
 # ------------------------------------------------------------------------

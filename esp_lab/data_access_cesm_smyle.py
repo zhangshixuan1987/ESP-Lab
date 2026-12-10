@@ -88,6 +88,8 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+from esp_lab.data_access_e3sm import common_member_labels
+
 
 
 # ---------------------------------------------------------------------------
@@ -526,6 +528,30 @@ def nested_file_list_by_init(
     valid_inits : list of str
         Init tags retained in the output.
     """
+    files, _, valid_inits = _nested_files_and_members_by_init(
+        data_dir=data_dir,
+        members=members,
+        init_tags=init_tags,
+        field=field,
+        require_all_members=require_all_members,
+        verify_field_name=verify_field_name,
+        verify_coverage=verify_coverage,
+        nlead=nlead,
+    )
+    return files, valid_inits
+
+
+def _nested_files_and_members_by_init(
+    data_dir: str,
+    members: List[str],
+    init_tags: List[str],
+    field: str,
+    require_all_members: bool = True,
+    verify_field_name: bool = True,
+    verify_coverage: bool = False,
+    nlead: Optional[int] = None,
+) -> Tuple[List[List[str]], List[List[str]], List[str]]:
+    """Like nested_file_list_by_init, also returning member names [init][member]."""
     if not members:
         raise ValueError("members must not be empty.")
     if not init_tags:
@@ -545,10 +571,12 @@ def nested_file_list_by_init(
     }
 
     nested_files: List[List[str]] = []
+    nested_members: List[List[str]] = []
     valid_inits: List[str] = []
 
     for init_tag in init_tags:
         files_this_init: List[str] = []
+        members_this_init: List[str] = []
 
         for mem in members:
             if init_tag not in member_dicts[mem]:
@@ -565,6 +593,7 @@ def nested_file_list_by_init(
                     continue
 
             files_this_init.append(path)
+            members_this_init.append(mem)
 
         n_found = len(files_this_init)
         n_req = len(members)
@@ -572,6 +601,7 @@ def nested_file_list_by_init(
         if require_all_members:
             if n_found == n_req:
                 nested_files.append(files_this_init)
+                nested_members.append(members_this_init)
                 valid_inits.append(init_tag)
             elif n_found > 0:
                 warnings.warn(
@@ -583,11 +613,12 @@ def nested_file_list_by_init(
         else:
             if n_found > 0:
                 nested_files.append(files_this_init)
+                nested_members.append(members_this_init)
                 valid_inits.append(init_tag)
             else:
                 warnings.warn(f"init_tag={init_tag}: no files found; skipping.")
 
-    return nested_files, valid_inits
+    return nested_files, nested_members, valid_inits
 
 
 # ---------------------------------------------------------------------------
@@ -769,7 +800,7 @@ def get_monthly_data(
             "preproc(ds0, nlead, field)."
         )
 
-    file_list, valid_inits = nested_file_list_by_init(
+    file_list, member_groups, valid_inits = _nested_files_and_members_by_init(
         data_dir=data_dir,
         members=members,
         init_tags=init_tags,
@@ -784,6 +815,9 @@ def get_monthly_data(
         raise ValueError(
             f"No files found for field={field!r} in {data_dir!r}."
         )
+    # Check before opening: differing member sets otherwise surface as an
+    # opaque open_mfdataset hypercube error.
+    member_labels = common_member_labels(member_groups, valid_inits, members)
 
     open_kwargs = dict(
         combine="nested",
@@ -820,8 +854,7 @@ def get_monthly_data(
         ds = xr.open_mfdataset(file_list, parallel=False, **open_kwargs)
 
     ds = ds.assign_coords(Y=("Y", valid_inits))
-    n_loaded = ds.sizes["M"]
-    ds = ds.assign_coords(M=("M", members[:n_loaded]))
+    ds = ds.assign_coords(M=("M", member_labels))
     ds = ds.transpose("Y", "L", "M", ...)
     # Do not trust a lazily concatenated source ``time`` variable here.  Older
     # benchmark files demonstrated that it can become detached from Y during
