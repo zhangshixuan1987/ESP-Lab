@@ -543,12 +543,30 @@ def test_standardize_spatial_grid_and_assemble():
     assert np.allclose(assembled["model_correlation"].sel(variable="H2OSNO", L=6).values, 2.0)
 
 
-def test_ensure_teleconnection_dataset_assembles_single_system_slices(tmp_path):
-    # Setup mock single-system slices in experiment directories
+def _write_system_slices(tmp_path, *, analysis=None):
+    """Write per-system teleconnection caches stamped for *analysis* settings."""
     diag_root = tmp_path / "s2d_diag"
     filename = "teleconnection_Nino34_TREFHT_verify1981_2011_1x1deg.nc"
     systems = ["E3SM-FOSIRL", "E3SM-Reanalysis"]
     dirs = ["JRA55_FOSIRL", "Reanalysis"]
+    config = {
+        "paths": {"diag_root": str(diag_root)},
+        "selection": {
+            "upstream_index": "Nino3.4",
+            "downstream_variable": "TREFHT",
+            "systems": systems,
+            "init_months": [5],
+            "verification_years": [1981, 2011],
+            "leads": [3],
+        },
+        "cache": {"mode": "auto"},
+        "analysis": dict(analysis or {"alpha": 0.1}),
+    }
+    inv = pd.DataFrame([
+        {"system": "E3SM-FOSIRL", "init_month": 5, "variable": "TREFHT", "status": "ready"},
+        {"system": "E3SM-Reanalysis", "init_month": 5, "variable": "TREFHT", "status": "ready"},
+    ])
+    fingerprint = telecon._teleconnection_cache_details(config, inv)[1]
 
     for sys_name, dir_name in zip(systems, dirs):
         sys_dir = diag_root / dir_name / "leadtime_telec"
@@ -568,28 +586,18 @@ def test_ensure_teleconnection_dataset_assembles_single_system_slices(tmp_path):
                     },
                 )
             },
-            attrs={"schema": "teleconnection_metrics_v1", "upstream_index": "Nino3.4"},
+            attrs={
+                "schema": "teleconnection_metrics_v1",
+                "upstream_index": "Nino3.4",
+                "fingerprint": fingerprint,
+            },
         )
         ds.to_netcdf(sys_dir / f"{dir_name}_{filename}")
+    return config, inv, diag_root, filename
 
-    config = {
-        "paths": {"diag_root": str(diag_root)},
-        "selection": {
-            "upstream_index": "Nino3.4",
-            "downstream_variable": "TREFHT",
-            "systems": systems,
-            "init_months": [5],
-            "verification_years": [1981, 2011],
-            "leads": [3],
-        },
-        "cache": {"mode": "auto"},
-        "analysis": {"alpha": 0.1},
-    }
 
-    inv = pd.DataFrame([
-        {"system": "E3SM-FOSIRL", "init_month": 5, "variable": "TREFHT", "status": "ready"},
-        {"system": "E3SM-Reanalysis", "init_month": 5, "variable": "TREFHT", "status": "ready"},
-    ])
+def test_ensure_teleconnection_dataset_assembles_single_system_slices(tmp_path):
+    config, inv, diag_root, filename = _write_system_slices(tmp_path)
 
     metrics_ds, out_file, status = telecon.ensure_teleconnection_dataset(config, inventory=inv)
 
@@ -598,6 +606,30 @@ def test_ensure_teleconnection_dataset_assembles_single_system_slices(tmp_path):
     assert set(metrics_ds.system.values) == {"E3SM-FOSIRL", "E3SM-Reanalysis"}
     assert metrics_ds["model_correlation"].shape == (1, 2, 1, 1, 10, 20)
 
+
+class _Recompute(Exception):
+    pass
+
+
+def test_ensure_teleconnection_dataset_recomputes_after_settings_change(tmp_path, monkeypatch):
+    config, inv, _, _ = _write_system_slices(tmp_path, analysis={"alpha": 0.1})
+    config["analysis"]["detrend"] = True
+
+    def fake_compute(*args, **kwargs):
+        raise _Recompute
+
+    monkeypatch.setattr(telecon, "compute_system_teleconnection", fake_compute)
+    with pytest.raises(_Recompute):
+        telecon.ensure_teleconnection_dataset(config, inventory=inv)
+
+
+def test_ensure_teleconnection_dataset_require_mode_rejects_stale_cache(tmp_path):
+    config, inv, _, _ = _write_system_slices(tmp_path)
+    config["selection"]["leads"] = [3, 6]
+    config["cache"]["mode"] = "require"
+
+    with pytest.raises(FileNotFoundError, match="different settings"):
+        telecon.ensure_teleconnection_dataset(config, inventory=inv)
 
 
 def test_system_init_years_follow_case_coverage_and_overrides():

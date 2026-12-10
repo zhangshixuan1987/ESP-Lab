@@ -805,6 +805,30 @@ def open_dataset_readonly(
             ) from fallback_exc
 
 
+def _open_compatible_telec_cache(
+    path: Path,
+    fingerprint: str,
+    *,
+    chunks: Mapping[str, int] | str | None = None,
+) -> xr.Dataset | None:
+    """Open *path* only when its schema and provenance match this request.
+
+    The file name encodes only index, variable, verification years and grid;
+    the stored fingerprint covers the remaining settings and upstream inputs.
+    """
+    if not path.is_file():
+        return None
+    dataset = open_dataset_readonly(path, chunks=chunks)
+    if (
+        dataset.attrs.get("schema") == "teleconnection_metrics_v1"
+        and dataset.attrs.get("fingerprint") == fingerprint
+    ):
+        return dataset
+    dataset.close()
+    print(f"Teleconnection cache built with different settings or inputs; ignoring {path}")
+    return None
+
+
 def build_teleconnection_inventory(config: Mapping[str, Any]) -> pd.DataFrame:
     """Scan and verify availability of all required upstream products."""
     register_e3sm_cases(config)
@@ -1306,13 +1330,20 @@ def ensure_teleconnection_dataset(
     )
     if systems and cache_mode != "rebuild":
         sys_files = [system_telec_path(diag_root, s, filename) for s in systems]
-        if all(p.is_file() for p in sys_files):
-            slices = []
-            for p in sys_files:
-                ds_slice = open_dataset_readonly(p, chunks=chunks)
-                if resource_tracker is not None:
-                    ds_slice = resource_tracker.track(ds_slice)
-                slices.append(ds_slice)
+        slices = []
+        for p in sys_files:
+            ds_slice = _open_compatible_telec_cache(p, fingerprint, chunks=chunks)
+            if ds_slice is None:
+                # Every slice carries the fingerprint of the full multi-system
+                # request, so one stale or missing slice means recomputing all.
+                for opened in slices:
+                    opened.close()
+                slices = []
+                break
+            slices.append(ds_slice)
+        if slices:
+            if resource_tracker is not None:
+                slices = [resource_tracker.track(ds_slice) for ds_slice in slices]
             metrics_ds = assemble_teleconnection_dataset(slices) if len(slices) > 1 else slices[0]
             metrics_ds.attrs.update({
                 "schema": "teleconnection_metrics_v1",
@@ -1332,14 +1363,18 @@ def ensure_teleconnection_dataset(
                 out_file = cand
                 break
 
-    if out_file.is_file() and cache_mode != "rebuild":
-        metrics_ds = open_dataset_readonly(out_file, chunks=chunks)
-        if resource_tracker is not None:
-            metrics_ds = resource_tracker.track(metrics_ds)
-        return metrics_ds, out_file, "loaded"
+    if cache_mode != "rebuild":
+        metrics_ds = _open_compatible_telec_cache(out_file, fingerprint, chunks=chunks)
+        if metrics_ds is not None:
+            if resource_tracker is not None:
+                metrics_ds = resource_tracker.track(metrics_ds)
+            return metrics_ds, out_file, "loaded"
 
     if cache_mode == "require":
-        raise FileNotFoundError(f"Required teleconnection cache is unavailable: {out_file}")
+        raise FileNotFoundError(
+            "Required teleconnection cache is unavailable or was built with "
+            f"different settings or inputs: {out_file}"
+        )
 
     parts: list[xr.Dataset] = []
     for row in inventory.itertuples():
