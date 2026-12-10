@@ -146,7 +146,9 @@ def manifest_mode_key(mode: str, settings: dict[str, object]) -> str:
     return f"{mode}_monthly" if monthly_variant(settings) else mode
 
 
-FIXED_BASIS_PROJECTION_MASK_VERSION = "reference_ocean_zero_anomaly_v1"
+# v2: the observed reference applies the ocean mask before removing the
+# domain mean, as the model side does, so SST-mode products are rebuilt.
+FIXED_BASIS_PROJECTION_MASK_VERSION = "reference_ocean_domain_mean_v2"
 WRITE_GLOBAL_TELECONNECTIONS_IN_INDEX_PRODUCTS = False
 
 
@@ -1368,13 +1370,15 @@ def prepare_reference_domain(
     settings: dict[str, object],
     args: argparse.Namespace,
 ) -> tuple[xr.Dataset, xr.DataArray | None]:
-    """Prepare a reference EOF domain and apply the SST ocean mask before EOFs."""
-    prepared = prepare_domain(sample, settings, args.remove_domain_mean)
-    ocean_mask = None
+    """Prepare a reference EOF domain and apply the SST ocean mask before EOFs.
 
+    The ocean mask is built first and passed to prepare_domain, as on the
+    model side, so the domain mean is taken over ocean cells only.
+    """
+    ocean_mask = None
     if str(settings["mode"]) in TEMPERATURE_MODES:
         ocean_mask = generate_reference_ocean_mask(
-            prepared["mode_field"],
+            select_mode_domain(sample.where(np.isfinite(sample)), settings),
             min_valid_fraction=float(
                 getattr(args, "sst_ocean_mask_min_valid_fraction", 0.5)
             ),
@@ -1382,18 +1386,15 @@ def prepare_reference_domain(
                 getattr(args, "sst_ocean_mask_resolution", "110m")
             ),
         )
+
+    prepared = prepare_domain(
+        sample, settings, args.remove_domain_mean, valid_mask=ocean_mask
+    )
+    if ocean_mask is not None:
+        # Callers combine this mask with the prepared field's validity.
         ocean_mask = align_spatial_mask(
-            ocean_mask,
-            prepared["mode_field"],
-            mask_name="ocean_mask",
+            ocean_mask, prepared["mode_field"], mask_name="ocean_mask"
         )
-        prepared["mode_field"] = prepared["mode_field"].where(ocean_mask)
-        retained = int(prepared["mode_field"].notnull().any("time").sum().compute())
-        if retained < 2:
-            raise ValueError(
-                f"{settings['mode']} reference ocean mask retained fewer than two "
-                "valid grid cells after applying it to the SST anomalies."
-            )
 
     prepared = eof_ready_dataset(prepared, "mode_field")
     return prepared, ocean_mask

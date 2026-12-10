@@ -785,3 +785,34 @@ def test_index_signature_covers_observed_basis_and_ocean_mask_but_keeps_defaults
     assert sig("e3sm", _settings()) != sig("e3sm", {**_settings(), "obs_product": "JRA55"})
     assert sig("e3sm", sst) != sig("e3sm", sst, sst_ocean_mask_min_valid_fraction=0.9)
     assert sig("obs", sst) != sig("obs", sst, sst_ocean_mask_resolution="10m")
+
+
+def test_reference_sst_domain_mean_excludes_masked_land(monkeypatch):
+    """The observed SST domain mean uses ocean cells only, as on the model side."""
+    lat = np.arange(22.5, 70.0, 5.0)
+    lon = np.arange(112.5, 260.0, 5.0)
+    time = pd.date_range("1990-01-01", periods=6, freq="MS")
+    values = np.ones((time.size, lat.size, lon.size))
+    land = dict(lat=3, lon=4)
+    values[:, land["lat"], land["lon"]] = 101.0  # finite fill on a land cell
+    sample = xr.DataArray(
+        values, dims=("time", "lat", "lon"),
+        coords={"time": time, "lat": lat, "lon": lon},
+    )
+
+    def fake_ocean_mask(data, **kwargs):
+        mask = data.notnull().all("time")
+        mask[land["lat"], land["lon"]] = False
+        return mask
+
+    monkeypatch.setattr(modes_analysis, "generate_reference_ocean_mask", fake_ocean_mask)
+    settings = {"mode": "PDO", "lat_s": 20, "lat_n": 70, "lon_w": 110, "lon_e": 260}
+    args = Namespace(remove_domain_mean=True)
+
+    prepared, ocean_mask = modes_analysis.prepare_reference_domain(sample, settings, args)
+
+    field = prepared["mode_field"]
+    assert bool(field.isel(lat=land["lat"], lon=land["lon"]).isnull().all())
+    np.testing.assert_allclose(field.where(ocean_mask).fillna(0.0).values, 0.0, atol=1e-12)
+    assert ocean_mask.dims == ("lat", "lon")
+    assert int(ocean_mask.sum()) == lat.size * lon.size - 1
