@@ -672,38 +672,37 @@ def test_obs_region_mask_treats_zero_to_360_as_full_longitude():
     assert not mask.sel(lat=30.0).any()
 
 
-def test_hadisst_sst_reads_project_tos_file(tmp_path):
-    # The shared archive stores HadISST1.1 "sst" (degC) in tos_*.nc next to a
-    # Kelvin ts_*.nc; the lookup must take tos and never fall back to ts.
-    product_dir = tmp_path / "HadISST2"  # archive folder of HadISST1.1
+def test_hadisst_sst_fills_sea_ice_cells_and_keeps_land_missing(tmp_path):
+    # HadISST1.1 SST is missing over land and under sea ice; the sic file
+    # (land missing) marks the ice cells, which are filled with -1.8 degC.
+    product_dir = tmp_path / "HadISST1.1"
     product_dir.mkdir()
-    _write_monthly_obs(product_dir / "tos_200001_200012.nc", var_name="sst")
-    _write_monthly_obs(product_dir / "ts_200001_200012.nc", var_name="ts")
+    _write_monthly_obs(product_dir / "sst_200001_200012.nc", var_name="sst")
+    _write_monthly_obs(product_dir / "sic_200001_200012.nc", var_name="sic")
+    with xr.open_dataset(product_dir / "sst_200001_200012.nc") as ds:
+        sst = ds.load()
+    with xr.open_dataset(product_dir / "sic_200001_200012.nc") as ds:
+        sic = ds.load()
+    sst["sst"][:, 0, 0] = np.nan  # land
+    sic["sic"][:, 0, 0] = np.nan
+    sst["sst"][:, 1, 1] = np.nan  # sea ice
+    sst.to_netcdf(product_dir / "sst_200001_200012.nc")
+    sic.to_netcdf(product_dir / "sic_200001_200012.nc")
 
-    for field in ("TS", "SST"):  # SST-index script and modes-of-variability callers
-        ds = obs_access.get_monthly_data(
-            obs_dir=str(tmp_path), product="HadISST1.1", field=field,
-            field_map={field: "sst"},
-        )
-        assert "sst" in ds
-        assert "ts" not in ds
+    for ds in (
+        obs_access.get_monthly_data(obs_dir=str(tmp_path), product="HadISST1.1", field="sst",
+                                    harmonize_time=False),
+        obs_access.get_monthly_data_from_pattern(str(product_dir / "sst_*.nc"), field="sst",
+                                                 harmonize_time=False),
+    ):
+        assert bool(ds["sst"][:, 0, 0].isnull().all())
+        np.testing.assert_allclose(ds["sst"][:, 1, 1], -1.8)
+        np.testing.assert_allclose(ds["sst"][:, 1, 0], 1.0)
 
-    assert obs_access.obs_file_pattern(tmp_path, "HadISST1.1", "sst") == f"{tmp_path}/HadISST2/tos_*.nc"
-    assert obs_access.obs_file_pattern(tmp_path, "ERA5", "tas") == f"{tmp_path}/ERA5/tas_*.nc"
-
-
-def test_hadisst_sst_without_tos_file_does_not_use_ts(tmp_path):
-    product_dir = tmp_path / "HadISST2"  # archive folder of HadISST1.1
-    product_dir.mkdir()
-    _write_monthly_obs(product_dir / "ts_200001_200012.nc", var_name="ts")
-
-    try:
-        obs_access.get_monthly_data(
-            obs_dir=str(tmp_path), product="HadISST1.1", field="TS", field_map={"TS": "sst"},
-        )
-    except FileNotFoundError:
-        return
-    raise AssertionError("HadISST1.1 sst must not be read from the Kelvin ts file")
+    assert obs_access.obs_file_pattern(tmp_path, "HadISST1.1", "sst") == f"{tmp_path}/HadISST1.1/sst_*.nc"
+    sic_loaded = obs_access.get_monthly_data_from_pattern(str(product_dir / "sic_*.nc"), field="sic",
+                                                          harmonize_time=False)
+    assert bool(sic_loaded["sic"][:, 0, 0].isnull().all())
 
 
 # ------------------------------------------------------------------------

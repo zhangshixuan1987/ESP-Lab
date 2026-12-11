@@ -13,23 +13,21 @@ DEFAULT_OBS_DIR = "/global/cfs/cdirs/e3sm/e3sm_diags/obs_for_e3sm_diags/time-ser
 
 
 # Products stored under a folder of a different name in the shared archive.
-# HadISST1.1 (2026-12-10): Met Office HadISST 1.1 monthly means, 1870-01 to
-# 2026-09, land missing, built into the archive's ``HadISST2/`` folder by its
-# ``run_reform_time.bash``. That folder held the PCMDI-AMIP 1.1.9
-# boundary-condition SST until then (kept in ``HadISST2/backup.20261210/``).
-OBS_PRODUCT_DIRS: Dict[str, str] = {
-    "HadISST1.1": "HadISST2",
-}
+OBS_PRODUCT_DIRS: Dict[str, str] = {}
 
 # Products whose file-name prefix differs from the variable stored inside.
 # {product: {variable: file_prefix}}. The shared archive is read-only, so the
 # mapping lives here rather than in renamed files.
-#
-# HadISST1.1: ``tos_<period>.nc`` holds variable ``sst`` in degC, and
-# ``ts_<period>.nc`` the same field in K. The lookup is strict: requesting
-# HadISST1.1 ``sst`` must never fall back to the Kelvin ``ts_*`` file.
-OBS_FILE_PREFIX_ALIASES: Dict[str, Dict[str, str]] = {
-    "HadISST1.1": {"sst": "tos"},
+OBS_FILE_PREFIX_ALIASES: Dict[str, Dict[str, str]] = {}
+
+# HadISST1.1 (Met Office HadISST 1.1 monthly means, 1870-01 onward) lives in
+# the archive's ``HadISST1.1/`` folder as ``sst_*.nc`` (degC) and ``sic_*.nc``
+# (0-1 fraction); land is missing in both. SST is also missing wherever
+# ``sic`` >= 0.15 (HadISST's sea-ice flag). Loaders fill those cells with the
+# sea-water freezing point, HadISST's sea-ice SST and the value model SST is
+# capped at over sea ice, so SST stays defined over the whole ocean.
+SEA_ICE_SST_FILL: Dict[str, Dict[str, object]] = {
+    "HadISST1.1": {"sst_variable": "sst", "sic_prefix": "sic", "sic_variable": "sic", "value": -1.8},
 }
 
 
@@ -849,6 +847,7 @@ def get_monthly_data(
             )
 
     ds = xr.open_dataset(filepath, chunks=chunks, decode_times=decode_times)
+    ds = _closing(ds, fill_sst_under_sea_ice(ds, filepath))
     preproc_field = _select_existing_field(ds, field_resolved, field_candidates)
 
     if preproc == "default":
@@ -881,6 +880,40 @@ def get_monthly_data(
         "preproc must be 'default' or a callable with signature "
         "preproc(ds, field=None, start_year=None, end_year=None, **kwargs)"
     )
+
+
+def fill_sst_under_sea_ice(ds: xr.Dataset, paths) -> xr.Dataset:
+    """Fill missing SST under sea ice for products in ``SEA_ICE_SST_FILL``.
+
+    Applies when every file in ``paths`` sits in a registered product folder
+    and holds its SST variable; the sea-ice file from the same folder marks the
+    ocean cells to fill (sea ice present, SST missing). Land stays missing.
+    """
+    paths = [Path(p) for p in ([paths] if isinstance(paths, (str, Path)) else paths)]
+    folders = {p.parent.name for p in paths}
+    if len(folders) != 1:
+        return ds
+    spec = SEA_ICE_SST_FILL.get(folders.pop())
+    if spec is None or spec["sst_variable"] not in ds.data_vars:
+        return ds
+    sic_files = sorted(paths[0].parent.glob(f"{spec['sic_prefix']}_*.nc"))
+    if len(sic_files) != 1:
+        raise FileNotFoundError(
+            f"Expected one {spec['sic_prefix']}_*.nc next to {paths[0]} to fill SST under sea ice, "
+            f"found {[p.name for p in sic_files]}"
+        )
+    name = spec["sst_variable"]
+    with xr.open_dataset(sic_files[0], decode_times=False) as sic_ds:
+        ice = sic_ds[spec["sic_variable"]].notnull()
+        ice = ice.assign_coords({dim: ds[name][dim] for dim in ice.dims if dim in ds[name].dims}).load()
+    if ice.sizes != {dim: ds[name].sizes[dim] for dim in ice.dims}:
+        raise ValueError(f"{sic_files[0]} does not match the SST grid/time of {paths[0]}")
+    sst = ds[name]
+    filled = sst.where(~(sst.isnull() & ice), float(spec["value"]))
+    filled.attrs = {**sst.attrs, "sea_ice_fill": (
+        f"{spec['value']} where {sic_files[0].name} has sea ice and SST is missing")}
+    filled.encoding = sst.encoding
+    return ds.assign({name: filled})
 
 
 def resolve_glob_files(path_pattern: str) -> List[Path]:
@@ -946,6 +979,7 @@ def get_monthly_data_from_pattern(
             decode_times=decode_times,
             combine="by_coords",
         )
+    ds = _closing(ds, fill_sst_under_sea_ice(ds, paths))
 
     if preproc == "default":
         return _closing(ds, preprocessor_monthly(
