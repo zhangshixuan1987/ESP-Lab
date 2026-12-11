@@ -12,6 +12,8 @@ from scripts.run_process_modes_of_variability import (
     add_skill_lead_subset,
     cached_product_matches,
     configuration_signature,
+    expected_products,
+    reference_digest,
     validate_args,
     write_manifest,
     write_product,
@@ -785,6 +787,91 @@ def test_index_signature_covers_observed_basis_and_ocean_mask_but_keeps_defaults
     assert sig("e3sm", _settings()) != sig("e3sm", {**_settings(), "obs_product": "JRA55"})
     assert sig("e3sm", sst) != sig("e3sm", sst, sst_ocean_mask_min_valid_fraction=0.9)
     assert sig("obs", sst) != sig("obs", sst, sst_ocean_mask_resolution="10m")
+
+
+def _write_hadisst(root, sic_value=0.0):
+    folder = root / "HadISST1.1"
+    folder.mkdir(exist_ok=True)
+    time = pd.date_range("2000-01-01", periods=3, freq="MS")
+    coords = {"time": time, "lat": [0.0, 60.0], "lon": [0.0, 1.0]}
+    xr.Dataset({"sst": (("time", "lat", "lon"), np.ones((3, 2, 2)))}, coords=coords).to_netcdf(
+        folder / "sst_200001_200003.nc")
+    xr.Dataset({"sic": (("time", "lat", "lon"), np.full((3, 2, 2), sic_value))}, coords=coords).to_netcdf(
+        folder / "sic_200001_200003.nc")
+    return folder
+
+
+def test_observed_sst_signature_tracks_input_files_and_sea_ice_mask(tmp_path, monkeypatch):
+    sst = {**_settings(), "mode": "PDO", "domain_mode": "PDO", "field": "SST",
+           "frequency": "monthly", "obs_product": "HadISST1.1", "obs_var": "sst"}
+    folder = _write_hadisst(tmp_path)
+    args = _args(obs_dir=str(tmp_path))
+    before = configuration_signature("obs", sst, args, include_mode=False)
+    assert '"sic_file":"sic_200001_200003.nc"' in before
+
+    # A regenerated sea-ice file (new size) or a new mask rule makes the field stale.
+    xr.Dataset({"sic": (("time", "lat", "lon"), np.zeros((4, 2, 2)))},
+               coords={"time": pd.date_range("2000-01-01", periods=4, freq="MS"),
+                       "lat": [0.0, 60.0], "lon": [0.0, 1.0]}).to_netcdf(folder / "sic_200001_200003.nc")
+    assert configuration_signature("obs", sst, args, include_mode=False) != before
+    regenerated = configuration_signature("obs", sst, args, include_mode=False)
+    monkeypatch.setattr("esp_lab.data_access_obs.SEA_ICE_SST_MASK_VERSION", 99)
+    assert configuration_signature("obs", sst, args, include_mode=False) != regenerated
+
+    # PSL modes and model fields do not read HadISST, so they are unchanged.
+    assert "obs_inputs" not in configuration_signature("obs", _settings(), args, include_mode=False)
+    assert "obs_inputs" not in configuration_signature("e3sm", sst, args, include_mode=False)
+
+
+def _reference(pattern, reverse=False):
+    da = xr.DataArray(np.asarray(pattern, dtype=float), dims=("lat", "lon"))
+    return {"pattern": da, "valid_mask": da.notnull(), "ocean_mask": da.notnull(), "reverse_sign": reverse}
+
+
+def test_model_sst_index_signature_carries_observed_basis_digest():
+    sst = {**_settings(), "mode": "PDO", "domain_mode": "PDO", "field": "SST",
+           "frequency": "monthly", "obs_product": "HadISST1.1", "obs_var": "sst"}
+    base = {1: _reference([[1.0, 2.0], [3.0, np.nan]])}
+    same = {1: _reference([[1.0 + 1e-9, 2.0], [3.0, np.nan]])}
+    moved = {1: _reference([[1.0, 2.0], [3.1, np.nan]])}
+    masked = {1: _reference([[1.0, 2.0], [np.nan, np.nan]])}
+    flipped = {1: _reference([[1.0, 2.0], [3.0, np.nan]], reverse=True)}
+
+    digest = reference_digest(base)
+    assert digest == reference_digest(same)  # recomputing the same basis
+    assert len({digest, reference_digest(moved), reference_digest(masked), reference_digest(flipped)}) == 4
+    assert reference_digest(None) is None
+
+    def sig(settings, value):
+        return configuration_signature("e3sm", settings, _args(), include_mode=True, reference_digest=value)
+
+    # Model SST indices projected on a different basis are not reused.
+    assert sig(sst, digest) != sig(sst, reference_digest(moved))
+    assert sig(sst, None) == configuration_signature("e3sm", sst, _args(), include_mode=True)
+    # Observed references and PSL modes do not take the digest.
+    assert sig(_settings(), digest) == sig(_settings(), None)
+    assert configuration_signature("obs", sst, _args(), include_mode=True, reference_digest=digest) == \
+        configuration_signature("obs", sst, _args(), include_mode=True)
+
+
+def test_expected_products_use_digest_stored_in_observed_reference(tmp_path, monkeypatch):
+    sst = {**_settings(), "mode": "PDO", "domain_mode": "PDO", "field": "SST",
+           "frequency": "monthly", "obs_product": "HadISST1.1", "obs_var": "sst"}
+    args = _args(outdir=str(tmp_path))
+    monkeypatch.setattr("scripts.run_process_modes_of_variability.validate_args", lambda a: None)
+    monkeypatch.setattr("scripts.run_process_modes_of_variability.configured_mode_settings",
+                        lambda a: {"PDO": sst})
+    args.sources, args.modes, args.init_months = ["obs", "e3sm"], ["PDO"], [5]
+    args.e3sm_cache_tag, args.legacy_nao_layout = "e3sm", False
+    products = expected_products(args)
+    obs_key = next(key for key in products if key.endswith(":reference"))
+    model_key = next(key for key in products if not key.endswith(":reference"))
+    without = products[model_key]["index_configuration"]
+    obs_index = Path(products[obs_key]["index"])
+    obs_index.parent.mkdir(parents=True)
+    xr.Dataset(attrs={"eof_reference_digest": "abc123"}).to_netcdf(obs_index)
+    with_digest = expected_products(args)[model_key]["index_configuration"]
+    assert '"digest":"abc123"' in with_digest and with_digest != without
 
 
 def test_reference_sst_domain_mean_excludes_masked_land(monkeypatch):

@@ -672,9 +672,10 @@ def test_obs_region_mask_treats_zero_to_360_as_full_longitude():
     assert not mask.sel(lat=30.0).any()
 
 
-def test_hadisst_sst_fills_sea_ice_cells_and_keeps_land_missing(tmp_path):
-    # HadISST1.1 SST is missing over land and under sea ice; the sic file
-    # (land missing) marks the ice cells, which are filled with -1.8 degC.
+def test_hadisst_sst_masks_cells_ever_ice_covered_and_keeps_land_missing(tmp_path):
+    # HadISST1.1 SST is missing over land and, in the archive, under sea ice.
+    # Any cell where sic reaches 0.15 in some month is masked for the whole
+    # record, whatever SST the file holds there; cells below 0.15 are kept.
     product_dir = tmp_path / "HadISST1.1"
     product_dir.mkdir()
     _write_monthly_obs(product_dir / "sst_200001_200012.nc", var_name="sst")
@@ -683,9 +684,14 @@ def test_hadisst_sst_fills_sea_ice_cells_and_keeps_land_missing(tmp_path):
         sst = ds.load()
     with xr.open_dataset(product_dir / "sic_200001_200012.nc") as ds:
         sic = ds.load()
+    sic["sic"][:] = 0.0
     sst["sst"][:, 0, 0] = np.nan  # land
     sic["sic"][:, 0, 0] = np.nan
-    sst["sst"][:, 1, 1] = np.nan  # sea ice
+    sic["sic"][2, 1, 1] = 0.5  # ice in one month only, SST missing then
+    sst["sst"][2, 1, 1] = np.nan
+    sic["sic"][5, 0, 2] = 0.15  # at the threshold, SST present (a filled value)
+    sst["sst"][5, 0, 2] = -1.8
+    sic["sic"][:, 1, 2] = 0.1  # below the threshold
     sst.to_netcdf(product_dir / "sst_200001_200012.nc")
     sic.to_netcdf(product_dir / "sic_200001_200012.nc")
 
@@ -694,15 +700,26 @@ def test_hadisst_sst_fills_sea_ice_cells_and_keeps_land_missing(tmp_path):
                                     harmonize_time=False),
         obs_access.get_monthly_data_from_pattern(str(product_dir / "sst_*.nc"), field="sst",
                                                  harmonize_time=False),
+        obs_access.get_monthly_data(obs_dir=str(tmp_path), product="HadISST1.1", field="sst",
+                                    start_year=2000, end_year=2000, harmonize_time=False),
     ):
         assert bool(ds["sst"][:, 0, 0].isnull().all())
-        np.testing.assert_allclose(ds["sst"][:, 1, 1], -1.8)
+        assert bool(ds["sst"][:, 1, 1].isnull().all())
+        assert bool(ds["sst"][:, 0, 2].isnull().all())
+        np.testing.assert_allclose(ds["sst"][:, 1, 2], 1.0)
         np.testing.assert_allclose(ds["sst"][:, 1, 0], 1.0)
+        assert ds["sst"].attrs["sea_ice_mask_version"] == obs_access.SEA_ICE_SST_MASK_VERSION
+
+    identity = obs_access.sea_ice_sst_mask_identity(product_dir / "sst_200001_200012.nc")
+    assert identity["sic_file"] == "sic_200001_200012.nc"
+    assert identity["version"] == obs_access.SEA_ICE_SST_MASK_VERSION
+    assert obs_access.sea_ice_sst_mask_identity(tmp_path / "GPCP_v2.3" / "PRECT_200001_200012.nc") is None
 
     assert obs_access.obs_file_pattern(tmp_path, "HadISST1.1", "sst") == f"{tmp_path}/HadISST1.1/sst_*.nc"
     sic_loaded = obs_access.get_monthly_data_from_pattern(str(product_dir / "sic_*.nc"), field="sic",
                                                           harmonize_time=False)
     assert bool(sic_loaded["sic"][:, 0, 0].isnull().all())
+    np.testing.assert_allclose(sic_loaded["sic"][2, 1, 1], 0.5)
 
 
 # ------------------------------------------------------------------------

@@ -22,12 +22,18 @@ OBS_FILE_PREFIX_ALIASES: Dict[str, Dict[str, str]] = {}
 
 # HadISST1.1 (Met Office HadISST 1.1 monthly means, 1870-01 onward) lives in
 # the archive's ``HadISST1.1/`` folder as ``sst_*.nc`` (degC) and ``sic_*.nc``
-# (0-1 fraction); land is missing in both. SST is also missing wherever
-# ``sic`` >= 0.15 (HadISST's sea-ice flag). Loaders fill those cells with the
-# sea-water freezing point, HadISST's sea-ice SST and the value model SST is
-# capped at over sea ice, so SST stays defined over the whole ocean.
-SEA_ICE_SST_FILL: Dict[str, Dict[str, object]] = {
-    "HadISST1.1": {"sst_variable": "sst", "sic_prefix": "sic", "sic_variable": "sic", "value": -1.8},
+# (0-1 fraction); land is missing in both, and the archive leaves SST missing
+# wherever ``sic`` >= 0.15. SST under sea ice is not observed (HadISST sets it
+# to -1.8 degC under thick ice and estimates it from the ice concentration
+# elsewhere), so ESP-Lab does not verify SST there: loaders mask every ocean
+# cell where ``sic`` reaches the threshold in any month of the sea-ice file.
+# The mask is fixed in time, so SST is either present for the whole record or
+# absent, which EOF bases and skill maps need; sea-ice diagnostics cover the
+# masked area with SIC instead. Bump SEA_ICE_SST_MASK_VERSION when the rule
+# changes so products that record it are rebuilt.
+SEA_ICE_SST_MASK_VERSION = 1
+SEA_ICE_SST_MASK: Dict[str, Dict[str, object]] = {
+    "HadISST1.1": {"sst_variable": "sst", "sic_prefix": "sic", "sic_variable": "sic", "threshold": 0.15},
 }
 
 
@@ -847,7 +853,7 @@ def get_monthly_data(
             )
 
     ds = xr.open_dataset(filepath, chunks=chunks, decode_times=decode_times)
-    ds = _closing(ds, fill_sst_under_sea_ice(ds, filepath))
+    ds = _closing(ds, mask_sst_under_sea_ice(ds, filepath))
     preproc_field = _select_existing_field(ds, field_resolved, field_candidates)
 
     if preproc == "default":
@@ -882,38 +888,86 @@ def get_monthly_data(
     )
 
 
-def fill_sst_under_sea_ice(ds: xr.Dataset, paths) -> xr.Dataset:
-    """Fill missing SST under sea ice for products in ``SEA_ICE_SST_FILL``.
-
-    Applies when every file in ``paths`` sits in a registered product folder
-    and holds its SST variable; the sea-ice file from the same folder marks the
-    ocean cells to fill (sea ice present, SST missing). Land stays missing.
-    """
+def _sea_ice_spec(paths) -> tuple[list[Path], Optional[Dict[str, object]]]:
     paths = [Path(p) for p in ([paths] if isinstance(paths, (str, Path)) else paths)]
     folders = {p.parent.name for p in paths}
     if len(folders) != 1:
-        return ds
-    spec = SEA_ICE_SST_FILL.get(folders.pop())
-    if spec is None or spec["sst_variable"] not in ds.data_vars:
-        return ds
+        return paths, None
+    return paths, SEA_ICE_SST_MASK.get(folders.pop())
+
+
+def _sea_ice_file(paths: List[Path], spec: Dict[str, object]) -> Path:
     sic_files = sorted(paths[0].parent.glob(f"{spec['sic_prefix']}_*.nc"))
     if len(sic_files) != 1:
         raise FileNotFoundError(
-            f"Expected one {spec['sic_prefix']}_*.nc next to {paths[0]} to fill SST under sea ice, "
+            f"Expected one {spec['sic_prefix']}_*.nc next to {paths[0]} to mask SST under sea ice, "
             f"found {[p.name for p in sic_files]}"
         )
+    return sic_files[0]
+
+
+def sea_ice_sst_mask_identity(paths) -> Optional[Dict[str, object]]:
+    """Describe the sea-ice SST mask applied to ``paths``, or None if none applies.
+
+    Products derived from masked SST record this so that a new mask rule or a
+    regenerated sea-ice file makes them stale.
+    """
+    paths, spec = _sea_ice_spec(paths)
+    if spec is None:
+        return None
+    sic_file = _sea_ice_file(paths, spec)
+    stat = sic_file.stat()
+    return {
+        "version": SEA_ICE_SST_MASK_VERSION,
+        "rule": f"{spec['sic_variable']} >= {spec['threshold']} in any month",
+        "sic_file": sic_file.name,
+        "sic_size": stat.st_size,
+        "sic_mtime": int(stat.st_mtime),
+    }
+
+
+def obs_input_fingerprints(obs_dir: Union[str, Path], product: str, variable: str) -> Dict[str, object]:
+    """Name, size and modification time of the files a product variable is read from.
+
+    Includes the sea-ice SST mask identity where one applies. Derived products
+    record this so a regenerated archive file makes them stale.
+    """
+    paths = resolve_glob_files(obs_file_pattern(obs_dir, product, variable))
+    files = []
+    for path in paths:
+        stat = path.stat()
+        files.append({"name": path.name, "size": stat.st_size, "mtime": int(stat.st_mtime)})
+    return {"files": files, "sea_ice_sst_mask": sea_ice_sst_mask_identity(paths)}
+
+
+def mask_sst_under_sea_ice(ds: xr.Dataset, paths) -> xr.Dataset:
+    """Mask SST wherever sea ice ever reaches the threshold, for products in ``SEA_ICE_SST_MASK``.
+
+    Applies when every file in ``paths`` sits in a registered product folder
+    and holds its SST variable. Every SST value in a masked cell is removed,
+    whatever the file holds there, so the result does not depend on how the
+    archive fills SST under ice. Land stays missing.
+    """
+    paths, spec = _sea_ice_spec(paths)
+    if spec is None or spec["sst_variable"] not in ds.data_vars:
+        return ds
+    sic_file = _sea_ice_file(paths, spec)
     name = spec["sst_variable"]
-    with xr.open_dataset(sic_files[0], decode_times=False) as sic_ds:
-        ice = sic_ds[spec["sic_variable"]].notnull()
-        ice = ice.assign_coords({dim: ds[name][dim] for dim in ice.dims if dim in ds[name].dims}).load()
-    if ice.sizes != {dim: ds[name].sizes[dim] for dim in ice.dims}:
-        raise ValueError(f"{sic_files[0]} does not match the SST grid/time of {paths[0]}")
     sst = ds[name]
-    filled = sst.where(~(sst.isnull() & ice), float(spec["value"]))
-    filled.attrs = {**sst.attrs, "sea_ice_fill": (
-        f"{spec['value']} where {sic_files[0].name} has sea ice and SST is missing")}
-    filled.encoding = sst.encoding
-    return ds.assign({name: filled})
+    with xr.open_dataset(sic_file, decode_times=False) as sic_ds:
+        sic = sic_ds[spec["sic_variable"]]
+        spatial = [dim for dim in sic.dims if dim in sst.dims and dim != "time"]
+        ice = (sic >= float(spec["threshold"])).any(dim=[d for d in sic.dims if d not in spatial]).load()
+    if len(spatial) != 2 or any(ice.sizes[dim] != sst.sizes[dim] for dim in spatial):
+        raise ValueError(f"{sic_file} does not match the SST grid of {paths[0]}")
+    ice = ice.assign_coords({dim: sst[dim] for dim in ice.dims})
+    masked = sst.where(~ice)
+    identity = sea_ice_sst_mask_identity(paths)
+    masked.attrs = {**sst.attrs,
+                    "sea_ice_mask": f"missing where {sic_file.name} has {identity['rule']}",
+                    "sea_ice_mask_version": SEA_ICE_SST_MASK_VERSION}
+    masked.encoding = sst.encoding
+    return ds.assign({name: masked})
 
 
 def resolve_glob_files(path_pattern: str) -> List[Path]:
@@ -979,7 +1033,7 @@ def get_monthly_data_from_pattern(
             decode_times=decode_times,
             combine="by_coords",
         )
-    ds = _closing(ds, fill_sst_under_sea_ice(ds, paths))
+    ds = _closing(ds, mask_sst_under_sea_ice(ds, paths))
 
     if preproc == "default":
         return _closing(ds, preprocessor_monthly(

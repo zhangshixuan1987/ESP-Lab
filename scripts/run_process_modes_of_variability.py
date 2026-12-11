@@ -9,6 +9,7 @@ mode-specific conventional EOF and common-basis products are written below
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -94,8 +95,14 @@ def configuration_signature(
     args: argparse.Namespace,
     *,
     include_mode: bool,
+    reference_digest: str | None = None,
 ) -> str:
-    """Return a stable signature for deciding whether a cached product is reusable."""
+    """Return a stable signature for deciding whether a cached product is reusable.
+
+    For SST modes the observed field records its input files and sea-ice mask,
+    and model indices record ``reference_digest`` (see :func:`reference_digest`),
+    so a change in the observed data or EOF basis rebuilds them.
+    """
     signature: dict[str, object] = {
         "schema": PRODUCT_CONFIGURATION_SCHEMA,
         "source": source,
@@ -114,6 +121,8 @@ def configuration_signature(
         signature["product"] = str(settings["obs_product"])
         signature["variable"] = str(settings["obs_var"])
         signature["obs_dir"] = str(Path(args.obs_dir).resolve())
+        if str(settings["field"]) == "SST":
+            signature["obs_inputs"] = obs_inputs_signature(args, settings)
     else:
         signature["years"] = [args.start_year, args.end_year]
         signature["monthly_nlead"] = args.monthly_nlead
@@ -191,6 +200,9 @@ def configuration_signature(
             ]
             if ocean_mask != DEFAULT_SST_OCEAN_MASK:
                 signature["sst_ocean_mask"] = ocean_mask
+        if (source != "obs" and str(settings["mode"]) in modes_analysis.TEMPERATURE_MODES
+                and reference_digest is not None):
+            signature["eof_reference"]["digest"] = reference_digest
         signature["regression_confidence"] = getattr(args, "regression_confidence", 0.95)
         if wants_amv_box(source, settings):
             signature["amv_box_definition"] = asdict(modes_analysis.AmvBoxDefinition())
@@ -202,6 +214,50 @@ def configuration_signature(
             "confidence": args.eof_bootstrap_confidence,
         }
     return json.dumps(signature, sort_keys=True, separators=(",", ":"))
+
+
+def obs_inputs_signature(
+    args: argparse.Namespace, settings: dict[str, object]
+) -> dict[str, object] | str:
+    """Fingerprint of the observed SST files (and sea-ice mask) behind the SST modes."""
+    try:
+        return modes_analysis.obs_access.obs_input_fingerprints(
+            args.obs_dir, str(settings["obs_product"]), str(settings["obs_var"])
+        )
+    except FileNotFoundError as error:
+        return f"unavailable: {error}"
+
+
+def reference_digest(references: dict[int, dict[str, object]] | None) -> str | None:
+    """Digest of the observed EOF basis that model indices are projected onto.
+
+    Covers each target month's pattern, masks and sign convention. Values are
+    rounded so recomputing the same basis gives the same digest.
+    """
+    if not references:
+        return None
+    digest = hashlib.sha256()
+    for month in sorted(references):
+        reference = references[month]
+        digest.update(f"{month}:{bool(reference.get('reverse_sign'))}".encode())
+        for key in ("pattern", "valid_mask", "ocean_mask"):
+            value = reference.get(key)
+            if value is None:
+                digest.update(f"{key}:none".encode())
+                continue
+            array = np.asarray(getattr(value, "values", value), dtype="float64")
+            digest.update(f"{key}:{array.shape}".encode())
+            digest.update(np.nan_to_num(np.round(array, 5), nan=-9999.0).tobytes())
+    return digest.hexdigest()[:16]
+
+
+def stored_reference_digest(path: Path) -> str | None:
+    """The EOF basis digest recorded in an observed reference product, if any."""
+    try:
+        with xr.open_dataset(path, decode_times=False) as dataset:
+            return dataset.attrs.get("eof_reference_digest")
+    except (OSError, ValueError):
+        return None
 
 
 def cached_product_matches(
@@ -420,6 +476,7 @@ def write_product(
     args: argparse.Namespace,
     station_definition: modes_analysis.StationNaoDefinition,
     product_kind: str,
+    reference_digest: str | None = None,
 ) -> None:
     dataset = dataset.copy()
     modes_analysis.validate_spatial_coordinates(dataset, f"{source} {product_kind} product")
@@ -491,8 +548,13 @@ def write_product(
         )
     elif product_kind == "index":
         dataset.attrs["index_configuration"] = configuration_signature(
-            source, settings, args, include_mode=True
+            source, settings, args, include_mode=True,
+            reference_digest=None if source == "obs" else reference_digest,
         )
+        if source == "obs" and reference_digest is not None:
+            # Lets checks that do not rebuild the basis find the digest that
+            # model indices projected onto it must carry.
+            dataset.attrs["eof_reference_digest"] = reference_digest
     else:
         raise ValueError(f"Unknown product_kind={product_kind!r}")
     encoding = {
@@ -539,7 +601,8 @@ def process_one(
         source, settings, args, include_mode=False
     )
     index_signature = configuration_signature(
-        source, settings, args, include_mode=True
+        source, settings, args, include_mode=True,
+        reference_digest=None if source == "obs" else reference_digest(references),
     )
 
     if args.dry_run:
@@ -611,6 +674,7 @@ def process_one(
                 args,
                 station_definition,
                 product_kind="index",
+                reference_digest=reference_digest(references),
             )
             status = "ok"
         else:
@@ -887,6 +951,7 @@ def expected_products(args: argparse.Namespace) -> dict[str, dict[str, str]]:
     settings_by_mode = configured_mode_settings(args)
     sources = [source for source in modes_analysis.MODEL_SOURCES if source in args.sources]
     for mode, settings in settings_by_mode.items():
+        obs_digest: str | None = None
         product_specs: list[tuple[str, int | None]] = []
         if "obs" in args.sources or sources:
             product_specs.append(("obs", None))
@@ -908,6 +973,8 @@ def expected_products(args: argparse.Namespace) -> dict[str, dict[str, str]]:
                 else f"{mode_key}:reference" if source == "obs"
                 else f"{mode_key}:{source_init_prefix(output_source, init_month)}"
             )
+            if source == "obs":
+                obs_digest = stored_reference_digest(index_path)
             products[key] = {
                 "field": str(field_path),
                 "index": str(index_path),
@@ -915,7 +982,8 @@ def expected_products(args: argparse.Namespace) -> dict[str, dict[str, str]]:
                     source, settings, args, include_mode=False
                 ),
                 "index_configuration": configuration_signature(
-                    source, settings, args, include_mode=True
+                    source, settings, args, include_mode=True,
+                    reference_digest=None if source == "obs" else obs_digest,
                 ),
             }
     return products
