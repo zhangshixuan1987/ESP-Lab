@@ -611,3 +611,10 @@ def test_output_cache_write_failure_removes_its_temporary_file(tmp_path, monkeyp
     with pytest.raises(OSError):
         MODULE._safe_to_netcdf(dataset, path, sst_land_mask=True, climatology=(1981, 2010))
     assert list(tmp_path.iterdir()) == []
+
+
+def test_e3sm_data_dir_default_honors_raw_model_root_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("ESP_LAB_RAW_MODEL_ROOT", str(tmp_path / "archive"))
+    monkeypatch.setattr(MODULE.sys, "argv", ["run_process_sst_index.py"])
+
+    assert MODULE.parse_args().e3sm_data_dir == str(tmp_path / "archive")

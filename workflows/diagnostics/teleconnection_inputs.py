@@ -10,7 +10,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import xarray as xr
 
-from esp_lab import data_access_e3sm, data_access_obs, land_input_cache, land_skill, stats
+from esp_lab import data_access_e3sm, data_access_obs, env_paths, land_input_cache, land_skill, stats
 from esp_lab.leadtime_skill_cache import source_fingerprint
 from esp_lab.leadtime_workflow import observation_source_identity
 from esp_lab.paths import leadtime_acc_dir
@@ -155,7 +155,7 @@ def ensure_sst_indices(
         "--outdir", str(root), "--obs-outdir",
         str(root / "observations" / "sst_index" / "timeseries"),
         "--e3sm-data-dir", str(settings.get(
-            "raw_model_root", "/global/cfs/cdirs/e3sm/S2S2D/post_process"
+            "raw_model_root", str(env_paths.raw_model_root())
         )),
         "--climy0", str(climy0), "--climy1", str(climy1),
         "--nlead", str(settings.get("monthly_nlead", 24)),
@@ -230,7 +230,7 @@ def _atmospheric_expected(
     source_identity = source_fingerprint(
         {
             "archive_root": str(settings.get(
-                "raw_model_root", "/global/cfs/cdirs/e3sm/S2S2D/post_process"
+                "raw_model_root", str(env_paths.raw_model_root())
             )),
             "case_prefix": case["case_prefix"], "realm": spec["realm"],
             "grid": "180x360_aave", "frequency": "monthly",
@@ -278,7 +278,7 @@ def prepare_atmospheric_model(
     members = [f"EN{i:02d}" for i in range(int(settings.get("ensemble_member_count", 10)))]
     nlead = int(settings.get("monthly_nlead", 24))
     monthly = data_access_e3sm.get_monthly_data(
-        data_dir=str(settings.get("raw_model_root", "/global/cfs/cdirs/e3sm/S2S2D/post_process")),
+        data_dir=str(settings.get("raw_model_root", str(env_paths.raw_model_root()))),
         case_prefix=case["case_prefix"], members=members,
         init_tags=data_access_e3sm.build_init_tags(years, int(init_month)),
         field=spec["model_field"], nlead=nlead,
@@ -487,7 +487,7 @@ def prepare_land_inputs(
             raise ValueError(f"{system} init_month={init_month}: land inputs need contiguous years, got {case_years}")
         case_common = {**common, "initialization_years": (case_years[0], case_years[-1])}
         raw_model_root = Path(settings.get(
-            "raw_model_root", "/global/cfs/cdirs/e3sm/S2S2D/post_process"
+            "raw_model_root", str(env_paths.raw_model_root())
         ))
         model_files = land_input_cache.resolve_model_files(
             data_dir=raw_model_root, case_prefix=case["case_prefix"],

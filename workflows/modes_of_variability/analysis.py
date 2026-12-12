@@ -307,7 +307,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--e3sm-data-dir", default="/global/cfs/cdirs/e3sm/S2S2D/post_process"
+        "--e3sm-data-dir", default=str(env_paths.raw_model_root())
     )
     parser.add_argument(
         "--e3sm-case-prefix",

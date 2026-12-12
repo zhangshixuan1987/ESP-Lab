@@ -97,8 +97,11 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--e3sm-data-dir",
-        default="/global/cfs/cdirs/e3sm/S2S2D/post_process",
-        help="Root directory containing post-processed E3SM hindcast case directories.",
+        default=str(env_paths.raw_model_root()),
+        help=(
+            "Root directory containing post-processed E3SM hindcast case directories. "
+            "Default: ESP_LAB_RAW_MODEL_ROOT or the NERSC archive."
+        ),
     )
     p.add_argument(
         "--e3sm-case-prefix",
