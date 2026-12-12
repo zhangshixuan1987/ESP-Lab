@@ -7,7 +7,7 @@ ESP-Lab can be installed in several ways depending on your computing environment
 To install the latest development version supporting E3SM S2D diagnostics:
 
 ```bash
-git clone -b e3sm-esp https://github.com/zhangshixuan1987/ESP-Lab.git
+git clone https://github.com/E3SM-Project/ESP-Lab.git
 cd ESP-Lab
 ```
 

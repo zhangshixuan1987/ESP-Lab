@@ -14,4 +14,4 @@ Preprocessors are tailored for specific model configurations:
 - **CESM SMYLE**: `esp_lab.data_access_cesm_smyle.preprocessor()`
 - **Legacy SMYLE**: `esp_lab.data_access_smyle.preprocessor()`
 
-Workflow examples demonstrating how preprocessors are used in distributed evaluation pipelines can be found in the [Analysis Notebooks](../tutorials/index.md) and [`jupyter/`](https://github.com/zhangshixuan1987/ESP-Lab/tree/e3sm-esp/jupyter) directory.
+Workflow examples demonstrating how preprocessors are used in distributed evaluation pipelines can be found in the [Analysis Notebooks](../tutorials/index.md) and [`jupyter/`](https://github.com/E3SM-Project/ESP-Lab/tree/main/jupyter) directory.
