@@ -618,3 +618,12 @@ def test_e3sm_data_dir_default_honors_raw_model_root_override(tmp_path, monkeypa
     monkeypatch.setattr(MODULE.sys, "argv", ["run_process_sst_index.py"])
 
     assert MODULE.parse_args().e3sm_data_dir == str(tmp_path / "archive")
+
+
+def test_observation_mask_follows_the_configured_output_directory(tmp_path):
+    default = MODULE.OBS_DIAG_DIR / "sst_index" / "timeseries"
+    assert MODULE._obs_fixed_dir(default) == MODULE.OBS_DIAG_DIR / "fixed"
+
+    trial = tmp_path / "observations" / "sst_index" / "timeseries"
+    assert MODULE._obs_fixed_dir(trial) == tmp_path / "observations" / "fixed"
+    assert MODULE._obs_fixed_dir(tmp_path / "indices") == tmp_path / "indices" / "fixed"

@@ -923,8 +923,13 @@ def process_member(
         log.info("  Running StitchNodes …")
         _run(stitch_args, dry_run=False, cwd=work_dir)
 
-        if not track_tmp.is_file() or track_tmp.stat().st_size == 0:
-            raise RuntimeError(f"StitchNodes produced an empty track file: {track_tmp}")
+        # A missing file is a failure; an empty one is a valid zero-storm
+        # result (inputs.py accepts it), and HistogramNodes turns it into an
+        # all-zero density.
+        if not track_tmp.is_file():
+            raise RuntimeError(f"StitchNodes produced no track file: {track_tmp}")
+        if track_tmp.stat().st_size == 0:
+            log.info("  StitchNodes selected no storms; publishing an empty track.")
 
         # HistogramNodes must run before track_tmp is renamed.
         log.info("  Running HistogramNodes …")

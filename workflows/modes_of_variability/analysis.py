@@ -375,7 +375,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--obs-dir",
-        default="/global/cfs/cdirs/e3sm/e3sm_diags/obs_for_e3sm_diags/time-series",
+        default=str(env_paths.obs_root()),
     )
     parser.add_argument("--psl-obs-product", default="ERA5")
     parser.add_argument("--psl-obs-var", default="psl")

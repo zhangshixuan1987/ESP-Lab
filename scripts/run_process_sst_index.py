@@ -330,6 +330,20 @@ def _smyle_output_paths(root: str | Path) -> tuple[Path, Path]:
     )
 
 
+def _obs_fixed_dir(obs_outdir: str | Path) -> Path:
+    """Return the fixed-field directory that belongs to ``--obs-outdir``.
+
+    The default output, ``<obs root>/sst_index/timeseries``, keeps its mask in
+    ``<obs root>/fixed`` (shared with the other observation workflows); any
+    other output directory gets its own ``fixed`` folder, so a trial run
+    never writes into the production tree.
+    """
+    outdir = Path(obs_outdir)
+    if outdir.name == "timeseries" and outdir.parent.name == "sst_index":
+        return outdir.parent.parent / "fixed"
+    return outdir / "fixed"
+
+
 def get_required_base_regions(regions_list):
     return required_base_regions(regions_list, REGIONS)
 
@@ -607,10 +621,10 @@ def process_e3sm(args: argparse.Namespace) -> None:
 def process_obs(args: argparse.Namespace) -> None:
     LOG.info("Processing Observations (HadISST1.1) regional SST Indices...")
     outdir = Path(args.obs_outdir)
-    fixed_dir = OBS_DIAG_DIR / "fixed"
+    fixed_dir = _obs_fixed_dir(outdir)
     fixed_dir.mkdir(parents=True, exist_ok=True)
 
-    obs_dir = "/global/cfs/cdirs/e3sm/e3sm_diags/obs_for_e3sm_diags/time-series"
+    obs_dir = str(env_paths.obs_root())
     obs_product = "HadISST1.1"
     obs_var = "sst"
     obs_yrs = 1869

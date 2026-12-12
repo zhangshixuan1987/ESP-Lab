@@ -347,7 +347,7 @@ def prepare_atmospheric_observation(
         except FileNotFoundError:
             pass
     obs_root = str(settings.get(
-        "observation_root", "/global/cfs/cdirs/e3sm/e3sm_diags/obs_for_e3sm_diags/time-series"
+        "observation_root", str(env_paths.obs_root())
     ))
     obs_start, obs_end = spec["obs_years"]
     obs_path_pattern = data_access_obs.obs_file_pattern(
