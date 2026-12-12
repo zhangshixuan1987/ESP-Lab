@@ -18,6 +18,7 @@ from workflows.leadtime_skill.rmse_comparison import (
     make_obs_like_model_leads,
     make_obs_like_model_time,
     normalize_direct_rmse_leads,
+    rmse_comparison_fraction,
     require_available_lead,
     safe_model_name,
     valid_area_weighted_fraction,
@@ -535,3 +536,45 @@ def test_land_direct_rmse_scores_raw_values_and_skips_anomaly_reference(tmp_path
     assert result.n_years.item() == 2
     assert result.L.values.tolist() == [3]
     assert len(written) == 1
+
+
+def test_tied_rmse_iterations_count_as_half_a_win():
+    left = xr.DataArray([1.0, 1.0, 1.0, 1.0], dims="iteration")
+    right = xr.DataArray([1.0, 1.0, 2.0, np.nan], dims="iteration")
+
+    left_lower = rmse_comparison_fraction(left, right)
+    right_lower = rmse_comparison_fraction(right, left)
+
+    assert np.isclose(left_lower.item(), (0.5 + 0.5 + 1.0) / 3)
+    assert np.isclose(left_lower.item() + right_lower.item(), 1.0)
+
+
+def test_identical_errors_are_not_significant():
+    coords = {"Y": [1980, 1981, 1982], "L": [3], "lat": [0.0], "lon": [0.0]}
+    left = xr.DataArray(
+        np.ones((3, 1, 2, 1, 1)),
+        dims=("Y", "L", "M", "lat", "lon"),
+        coords={**coords, "M": [0, 1]},
+    )
+    right = xr.DataArray(
+        np.ones((3, 1, 4, 1, 1)),
+        dims=("Y", "L", "M", "lat", "lon"),
+        coords={**coords, "M": [0, 1, 2, 3]},
+    )
+
+    result = finite_ensemble_rmse_comparison_memorysafe(left, right, n_iterations=10, seed=3)
+    assert result["prob_left_lower_rmse"].item() == 0.5
+    assert result["p_two_sided_resampling"].item() == 1.0
+    assert result["left_better"].item() == 0.0
+    assert result["right_better"].item() == 0.0
+
+    significance = build_rmse_significance_dataset(
+        rmse_comparison_fraction(
+            xr.DataArray([1.0, 1.0], dims="iteration"),
+            xr.DataArray([1.0, 1.0], dims="iteration"),
+        ),
+        alpha=0.1, left_model="E3SM", right_model="SMYLE",
+        n_iterations=2, matched_ensemble_size=2,
+    )
+    assert significance["right_better"].item() == 0.0
+    assert significance["p_two_sided_resampling"].item() == 1.0

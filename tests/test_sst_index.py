@@ -586,3 +586,28 @@ def test_tni_standardizes_forecasts_with_one_sigma_like_observations():
     # Relative amplitudes across leads are kept, as observations keep them across months.
     per_lead = standardized.std(("Y", "M"))
     assert float(per_lead.sel(L=2) / per_lead.sel(L=3)) > 3
+
+
+def test_output_cache_write_leaves_other_writers_temporary_files_alone(tmp_path):
+    path = tmp_path / "index.nc"
+    other_writer = tmp_path / "index.nc.tmp"
+    other_writer.write_bytes(b"in progress")
+    dataset = xr.Dataset({"sst": xr.DataArray([1.0], dims="time")})
+
+    MODULE._safe_to_netcdf(dataset, path, sst_land_mask=True, climatology=(1981, 2010))
+
+    assert other_writer.read_bytes() == b"in progress"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["index.nc", "index.nc.tmp"]
+
+
+def test_output_cache_write_failure_removes_its_temporary_file(tmp_path, monkeypatch):
+    path = tmp_path / "index.nc"
+    dataset = xr.Dataset({"sst": xr.DataArray([1.0], dims="time")})
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(MODULE.os, "replace", fail)
+    with pytest.raises(OSError):
+        MODULE._safe_to_netcdf(dataset, path, sst_land_mask=True, climatology=(1981, 2010))
+    assert list(tmp_path.iterdir()) == []

@@ -175,6 +175,7 @@ def configuration_signature(
         signature["eof_scaling"] = bool(args.eof_scaling)
         signature["remove_domain_mean"] = bool(args.remove_domain_mean)
         signature["eof_strategy"] = getattr(args, "eof_strategy", "fixed_obs_projection")
+        signature["regression_version"] = modes_analysis.MODE_REGRESSION_VERSION
         if str(settings["mode"]) in modes_analysis.TEMPERATURE_MODES:
             signature["fixed_basis_projection_mask_version"] = (
                 modes_analysis.FIXED_BASIS_PROJECTION_MASK_VERSION

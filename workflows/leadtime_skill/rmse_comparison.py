@@ -34,7 +34,7 @@ LEGACY_DIRECT_RMSE_LEADS = (1, 4, 7, 10, 13, 16, 19, 22)
 SEASON_NAMES = ("DJF", "MAM", "JJA", "SON")
 OBS_ALIGNMENT_VERSION = "exact_year_month_nan_boundary_v2"
 DIRECT_RMSE_CALCULATION_VERSION = "ensemble_mean_then_year_rmse_v2"
-RMSE_SIGNIFICANCE_VERSION = "fixed_years_matched_ensemble_v2"
+RMSE_SIGNIFICANCE_VERSION = "fixed_years_matched_ensemble_ties_half_v3"
 
 
 def safe_model_name(model):
@@ -197,10 +197,17 @@ def direct_rmse_cache_path(
 
 
 def rmse_comparison_fraction(left_rmse, right_rmse, *, iteration_dim="iteration"):
-    """Return P(left RMSE < right RMSE), excluding non-finite pairs."""
+    """Return P(left RMSE < right RMSE), excluding non-finite pairs.
+
+    A tied iteration counts as half a win for each side, so identical errors
+    give 0.5 (no preference) and P(left lower) + P(right lower) = 1.
+    """
     left_rmse, right_rmse = xr.broadcast(left_rmse, right_rmse)
     valid = left_rmse.notnull() & right_rmse.notnull()
-    wins = (left_rmse < right_rmse).where(valid)
+    wins = (
+        (left_rmse < right_rmse).astype("float64")
+        + 0.5 * (left_rmse == right_rmse).astype("float64")
+    ).where(valid)
     if iteration_dim not in wins.dims:
         raise ValueError(f"comparison requires {iteration_dim!r} dimension")
     return wins.mean(iteration_dim, skipna=True).where(valid.any(iteration_dim))
@@ -537,11 +544,16 @@ def _nanmean_preserve_missing(arr, axis=None, dtype=None):
 
 
 def _finite_comparison_probability(left, right, axis=0):
-    """Return P(left < right) using only finite paired comparisons."""
+    """Return P(left < right) using only finite paired comparisons.
+
+    Ties count as half a win, matching :func:`rmse_comparison_fraction`.
+    """
     left, right = np.broadcast_arrays(left, right)
     valid = np.isfinite(left) & np.isfinite(right)
     valid_count = valid.sum(axis=axis)
-    win_count = ((left < right) & valid).sum(axis=axis)
+    win_count = ((left < right) & valid).sum(axis=axis) + 0.5 * (
+        (left == right) & valid
+    ).sum(axis=axis)
     probability = np.full(np.shape(valid_count), np.nan, dtype="float32")
     np.divide(
         win_count,

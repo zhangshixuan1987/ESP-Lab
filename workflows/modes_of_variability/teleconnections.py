@@ -14,7 +14,7 @@ from scipy import stats
 
 
 # 2: regression p-values use Student t with n-2 degrees of freedom.
-TELECONNECTION_SCHEMA = 2
+TELECONNECTION_SCHEMA = 3  # 3: per-cell paired finite samples
 INDEX_VARIABLES = ("mode_index_projected", "mode_index", "pc", "PC", "index")
 FIELD_VARIABLES = (
     "SST_anom", "PSL_anom", "sst_anom", "psl_anom", "anomaly",
@@ -162,25 +162,44 @@ def regression_map(
         )
     else:
         index_samples = index_samples - index_samples.mean("sample")
-    field_anomaly = field_samples - field_samples.mean("sample")
-    index_anomaly = index_samples - index_samples.mean("sample")
+    # The index keeps its full-record scaling above; the statistics at each
+    # cell use only the samples where both the field and the index are finite.
+    paired = np.isfinite(field_samples) & np.isfinite(index_samples)
+    paired_field = field_samples.where(paired)
+    paired_index = index_samples.where(paired)
+    field_anomaly = paired_field - paired_field.mean("sample")
+    index_anomaly = paired_index - paired_index.mean("sample")
     pair = field_anomaly * index_anomaly
-    sample_size = np.isfinite(pair).sum("sample")
+    sample_size = paired.sum("sample")
     denominator = xr.where(sample_size > 1, sample_size - 1, np.nan)
     covariance = pair.sum("sample") / denominator
     index_variance = (index_anomaly ** 2).sum("sample") / denominator
     field_variance = (field_anomaly ** 2).sum("sample") / denominator
     beta = covariance / index_variance
-    correlation = covariance / np.sqrt(index_variance * field_variance)
-    t_value = correlation * np.sqrt(
-        (sample_size - 2)
-        / xr.where(1 - correlation ** 2 > 0, 1 - correlation ** 2, np.nan)
-    )
+    correlation = (
+        covariance / np.sqrt(index_variance * field_variance)
+    ).clip(-1.0, 1.0)
+
+    def _p_value(r_values, count):
+        # Two-sided t-test on r with n - 2 degrees of freedom; an exact fit
+        # (|r| = 1) with at least three pairs is p = 0, not missing.
+        r_values = np.asarray(r_values, dtype=float)
+        count = np.asarray(count, dtype=float)
+        out = np.full(np.broadcast(r_values, count).shape, np.nan)
+        r_values, count = np.broadcast_arrays(r_values, count)
+        usable = np.isfinite(r_values) & (count > 2)
+        perfect = usable & (np.abs(r_values) >= 1.0)
+        partial = usable & ~perfect
+        if np.any(partial):
+            df = count[partial] - 2.0
+            t_value = r_values[partial] * np.sqrt(df / (1.0 - r_values[partial] ** 2))
+            out[partial] = 2.0 * stats.t.sf(np.abs(t_value), df)
+        out[perfect] = 0.0
+        return out
+
     p_value = xr.apply_ufunc(
-        lambda values, count: 2.0 * stats.t.sf(
-            np.abs(values), np.where(count > 2, count - 2, np.nan)
-        ),
-        t_value,
+        _p_value,
+        correlation,
         sample_size,
         dask="parallelized",
         output_dtypes=[float],

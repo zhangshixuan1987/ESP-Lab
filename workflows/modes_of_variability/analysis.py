@@ -149,6 +149,9 @@ def manifest_mode_key(mode: str, settings: dict[str, object]) -> str:
 # v2: the observed reference applies the ocean mask before removing the
 # domain mean, as the model side does, so SST-mode products are rebuilt.
 FIXED_BASIS_PROJECTION_MASK_VERSION = "reference_ocean_domain_mean_v2"
+# Regression patterns use per-cell paired finite samples (means, variances,
+# degrees of freedom); products built before this are rebuilt.
+MODE_REGRESSION_VERSION = "paired_finite_samples_v1"
 WRITE_GLOBAL_TELECONNECTIONS_IN_INDEX_PRODUCTS = False
 
 
@@ -1646,12 +1649,9 @@ def regression_pattern_from_projected_pc(
 
     field = field.sel(time=pc.time.where(finite_time, drop=True))
     pc = pc.sel(time=field.time)
-    spatially_valid = field.notnull().any("time")
-    n = int(pc.sizes["time"])
-    pc_anom = pc - pc.mean("time")
-    pc_var = (pc_anom**2).sum("time")
-    if float(pc_var) <= 0 or not np.isfinite(float(pc_var)):
-        empty = field.isel(time=0, drop=True) * np.nan
+    empty = field.isel(time=0, drop=True) * np.nan
+    pc_total_var = ((pc - pc.mean("time")) ** 2).sum("time")
+    if float(pc_total_var) <= 0 or not np.isfinite(float(pc_total_var)):
         return xr.Dataset(
             {
                 "mode_regression_pattern": empty,
@@ -1662,34 +1662,46 @@ def regression_pattern_from_projected_pc(
             }
         )
 
-    field_mean = field.mean("time", skipna=True)
-    field_anom = field - field_mean
-    slope = (field_anom * pc_anom).sum("time", skipna=True) / pc_var
-    intercept = field_mean - slope * pc.mean("time")
-
-    field_var = (field_anom**2).sum("time", skipna=True)
-    covariance = (field_anom * pc_anom).sum("time", skipna=True)
+    # Each cell uses only the times where both the field and the PC are
+    # finite: means, variances, covariance and degrees of freedom all come
+    # from the same pairs, so a cell with missing months is not biased toward
+    # zero by the PC variance of months it does not have.
+    paired = field.notnull() & pc.notnull()
+    n = paired.sum("time")
+    pc_paired = pc.where(paired)
+    field_paired = field.where(paired)
+    pc_mean = pc_paired.mean("time")
+    field_mean = field_paired.mean("time")
+    pc_anom = pc_paired - pc_mean
+    field_anom = field_paired - field_mean
+    pc_var = (pc_anom**2).sum("time")
+    field_var = (field_anom**2).sum("time")
+    covariance = (field_anom * pc_anom).sum("time")
+    usable = (n >= 3) & (pc_var > 0)
+    slope = (covariance / pc_var.where(usable)).where(usable)
+    intercept = (field_mean - slope * pc_mean).where(usable)
     r = covariance / np.sqrt(field_var * pc_var)
-    r = r.clip(min=-1.0, max=1.0).where(spatially_valid)
-    slope = slope.where(spatially_valid)
-    intercept = intercept.where(spatially_valid)
+    r = r.clip(min=-1.0, max=1.0).where(usable)
 
-    def _pvalue_from_r(r_values):
+    def _pvalue_from_r(r_values, n_values):
         from scipy import stats as scipy_stats
 
         r_values = np.asarray(r_values, dtype=float)
+        n_values = np.asarray(n_values, dtype=float)
         out = np.full_like(r_values, np.nan, dtype=float)
-        valid = np.isfinite(r_values) & (np.abs(r_values) < 1.0) & (n > 2)
+        valid = np.isfinite(r_values) & (np.abs(r_values) < 1.0) & (n_values > 2)
         if np.any(valid):
-            t_values = r_values[valid] * np.sqrt((n - 2) / (1.0 - r_values[valid] ** 2))
-            out[valid] = 2.0 * scipy_stats.t.sf(np.abs(t_values), df=n - 2)
-        out[np.isfinite(r_values) & (np.abs(r_values) >= 1.0) & (n > 2)] = 0.0
+            df = n_values[valid] - 2.0
+            t_values = r_values[valid] * np.sqrt(df / (1.0 - r_values[valid] ** 2))
+            out[valid] = 2.0 * scipy_stats.t.sf(np.abs(t_values), df=df)
+        out[np.isfinite(r_values) & (np.abs(r_values) >= 1.0) & (n_values > 2)] = 0.0
         return out
 
     pvalue = xr.apply_ufunc(
         _pvalue_from_r,
         r,
-        input_core_dims=[[]],
+        n,
+        input_core_dims=[[], []],
         output_core_dims=[[]],
         vectorize=True,
         dask="allowed",

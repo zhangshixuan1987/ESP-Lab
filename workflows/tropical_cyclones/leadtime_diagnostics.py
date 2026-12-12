@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -17,7 +18,7 @@ from .track_density import TrackDensityConfig, compute_track_density
 
 
 VALID_CACHE_MODES = {"auto", "require", "rebuild"}
-CACHE_VERSION = "tc_lead_track_density_v1"
+CACHE_VERSION = "tc_lead_track_density_v2"  # v2: identity covers the track inputs
 
 
 def _file_state(path):
@@ -67,6 +68,32 @@ def _track_path(track_root, case, member, parset):
         / "tc-analysis"
         / f"{case}_{member}_{parset}_TCS_track.txt"
     )
+
+
+def _track_inventory(track_root, cases, members, parset):
+    """Summarize the track files and settings receipts a diagnostic reads.
+
+    The digest covers each expected track and its ``.inputs.json`` receipt
+    (exists, size, mtime), so a track archive switch or a separate rebuild of
+    the tracks (for example by 7a) invalidates the diagnostic cache.
+    """
+    states = []
+    present = 0
+    for case in cases:
+        for member in members:
+            track = _track_path(track_root, case, member, parset)
+            state = _file_state(track)
+            present += int(state.get("exists", True))
+            states.append([state, _file_state(track.with_suffix(".inputs.json"))])
+    digest = hashlib.sha256(
+        json.dumps(states, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    return {
+        "track_root": str(Path(track_root).resolve()),
+        "expected_tracks": len(states),
+        "present_tracks": present,
+        "inventory_sha256": digest,
+    }
 
 
 def _read_track(path, case, member):
@@ -268,34 +295,41 @@ def ensure_experiment_diagnostic(
     output = diagnostic_path(
         diag_root, case_key, spec["case_prefix"], parset, year_start, year_end
     )
-    identity = json.dumps({
-        "version": CACHE_VERSION,
-        "spec": {key: spec.get(key) for key in ("case_prefix", "sim_dir", "stream_tag")},
-        "years": [int(year_start), int(year_end)], "init_months": list(init_months),
-        "members": list(members), "parset": parset, "leads": list(leads),
-        "seasons": list(seasons), "basin_defs": basin_defs,
-        "track_config": asdict(track_config), "track_settings": track_settings,
-        "ibtracs": _file_state(ibtracs_file), "obs_wind_min": obs_wind_min,
-        "obs_time_step_hours": obs_time_step_hours, "point_wind_min": point_wind_min,
-    }, sort_keys=True, default=str)
-    # Rebuilt input tracks must propagate, so they also rebuild the diagnostic.
-    reusable = cache_mode != "rebuild" and input_mode != "rebuild"
-    if reusable and _cache_matches(output, identity):
-        return output, "reused"
-    if cache_mode == "require":
-        raise FileNotFoundError(f"Missing or stale exact-period TC diagnostic: {output}")
-
     years = list(range(int(year_start), int(year_end) + 1))
     cases = [
         f"{spec['case_prefix']}_{year}{month:02d}0100"
         for month in init_months for year in years
     ]
+
+    def cache_identity():
+        return json.dumps({
+            "version": CACHE_VERSION,
+            "spec": {key: spec.get(key) for key in ("case_prefix", "sim_dir", "stream_tag")},
+            "years": [int(year_start), int(year_end)], "init_months": list(init_months),
+            "members": list(members), "parset": parset, "leads": list(leads),
+            "seasons": list(seasons), "basin_defs": basin_defs,
+            "track_config": asdict(track_config), "track_settings": track_settings,
+            "tracks": _track_inventory(track_root, cases, members, parset),
+            "ibtracs": _file_state(ibtracs_file), "obs_wind_min": obs_wind_min,
+            "obs_time_step_hours": obs_time_step_hours, "point_wind_min": point_wind_min,
+        }, sort_keys=True, default=str)
+
+    # Rebuilt input tracks must propagate, so they also rebuild the diagnostic.
+    reusable = cache_mode != "rebuild" and input_mode != "rebuild"
+    if reusable and _cache_matches(output, cache_identity()):
+        return output, "reused"
+    if cache_mode == "require":
+        raise FileNotFoundError(f"Missing or stale exact-period TC diagnostic: {output}")
+
     settings = dict(track_settings)
     settings.update(sim_dir=Path(spec["sim_dir"]), stream_tag=spec["stream_tag"])
     ensure_tracks(
         repo_root=repo_root, track_root=track_root, cases=cases, members=members,
         parsets=[parset], settings=settings, mode=input_mode,
     )
+    # Taken after ensure_tracks, so the stored identity names the tracks
+    # this build actually reads.
+    identity = cache_identity()
     metadata = [
         (case, member, _track_path(track_root, case, member, parset))
         for case in cases for member in members

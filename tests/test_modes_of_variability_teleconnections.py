@@ -325,3 +325,34 @@ def test_regression_pvalue_uses_student_t_with_n_minus_two_dof():
     t_value = r * np.sqrt(3.0 / (1.0 - r * r))
     np.testing.assert_allclose(result["regression_pvalue"], 2.0 * stats.t.sf(abs(t_value), 3))
     assert result["regression_sample_size"].item() == 5
+
+
+def test_regression_map_uses_paired_samples_at_each_cell():
+    index = xr.DataArray([0.0, 1.0, 2.0, 3.0, 4.0], dims="time")
+    field = xr.DataArray(
+        [[0.0, 0.0], [1.0, 2.0], [2.0, 4.0], [np.nan, 6.0], [np.nan, 8.0]],
+        dims=("time", "lon"),
+        coords={"lon": [0.0, 1.0]},
+    )
+
+    result = teleconnections.regression_map(
+        field, index, standardize_index=False, alpha=0.05, fdr=False
+    )
+
+    np.testing.assert_allclose(result["regression_beta"].values, [1.0, 2.0])
+    np.testing.assert_allclose(result["regression_r"].values, [1.0, 1.0])
+    assert result["regression_sample_size"].values.tolist() == [3, 5]
+    # An exact linear fit with at least three pairs is significant (p = 0).
+    np.testing.assert_array_equal(result["regression_pvalue"].values, [0.0, 0.0])
+    assert result["regression_significant"].values.all()
+
+
+def test_regression_map_leaves_p_missing_with_two_pairs():
+    index = xr.DataArray([0.0, 1.0, 2.0], dims="time")
+    field = xr.DataArray([[0.0], [1.0], [np.nan]], dims=("time", "lon"), coords={"lon": [0.0]})
+
+    result = teleconnections.regression_map(
+        field, index, standardize_index=False, alpha=0.05, fdr=False
+    )
+    assert np.isnan(result["regression_pvalue"].item())
+    assert not bool(result["regression_significant"].item())

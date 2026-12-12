@@ -903,3 +903,25 @@ def test_reference_sst_domain_mean_excludes_masked_land(monkeypatch):
     np.testing.assert_allclose(field.where(ocean_mask).fillna(0.0).values, 0.0, atol=1e-12)
     assert ocean_mask.dims == ("lat", "lon")
     assert int(ocean_mask.sum()) == lat.size * lon.size - 1
+
+
+def test_regression_pattern_uses_paired_samples_at_each_cell():
+    field = xr.DataArray(
+        [[0.0, 0.0], [1.0, 2.0], [2.0, 4.0], [np.nan, 6.0], [np.nan, 8.0]],
+        dims=("time", "lon"),
+        coords={"time": np.arange(5), "lon": [0.0, 1.0]},
+    )
+    pc = xr.DataArray(np.arange(5.0), dims="time", coords={"time": field.time})
+    field = field + 0.01 * xr.DataArray([0.0, 1.0, -1.0, 1.0, -1.0], dims="time")
+
+    result = modes_analysis.regression_pattern_from_projected_pc(field, pc)
+
+    slope = result["mode_regression_pattern"].values
+    assert abs(slope[0] - 1.0) < 0.02
+    assert abs(slope[1] - 2.0) < 0.02
+    intercept = result["mode_regression_intercept"].values
+    assert abs(intercept[0]) < 0.02
+    # The gappy cell's p-value uses 3 pairs (1 degree of freedom), so it is
+    # less significant than the complete cell with the same fit quality.
+    pvalue = result["mode_regression_pvalue"].values
+    assert pvalue[0] > pvalue[1]

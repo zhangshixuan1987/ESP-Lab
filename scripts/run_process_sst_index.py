@@ -20,6 +20,7 @@ if conda_prefix:
 import logging
 import sys
 import time
+import uuid
 import warnings
 from pathlib import Path
 import numpy as np
@@ -263,11 +264,14 @@ def _safe_to_netcdf(
     )
     if _is_tni_or_roni(path):
         ds.attrs["derived_index_standardization_version"] = DERIVED_INDEX_STANDARDIZATION_VERSION
-    tmp_path = path.with_suffix(".nc.tmp")
-    if tmp_path.exists():
-        tmp_path.unlink()
-    ds.to_netcdf(tmp_path, encoding=encoding)
-    os.replace(tmp_path, path)
+    # A per-call name keeps concurrent writers of the same index from
+    # unlinking or publishing each other's half-written file.
+    tmp_path = path.with_name(f".{path.name}.tmp.{uuid.uuid4().hex}")
+    try:
+        ds.to_netcdf(tmp_path, encoding=encoding)
+        os.replace(tmp_path, path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def _is_tni_or_roni(path: Path | str) -> bool:

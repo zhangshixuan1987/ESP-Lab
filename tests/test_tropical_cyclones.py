@@ -123,3 +123,40 @@ def test_diagnostic_cache_is_rebuilt_when_an_output_setting_changes(tmp_path, mo
         diagnostics.ensure_experiment_diagnostic(**args, point_wind_min=20.0, cache_mode="require")
     assert diagnostics.ensure_experiment_diagnostic(**args, point_wind_min=20.0)[1] == "built"
     assert diagnostics.ensure_experiment_diagnostic(**args, input_mode="rebuild")[1] == "built"
+
+
+def test_diagnostic_cache_follows_the_track_inputs(tmp_path, monkeypatch):
+    from workflows.tropical_cyclones import leadtime_diagnostics as diagnostics
+    from workflows.tropical_cyclones.track_density import TrackDensityConfig
+
+    monkeypatch.setattr(diagnostics, "ensure_tracks", lambda **_kwargs: None)
+    monkeypatch.setattr(diagnostics, "_read_track_frames", lambda *a, **k: [])
+    tracks_a = tmp_path / "tracks_a"
+    args = dict(
+        case_key="E3SM", spec={"case_prefix": "p", "sim_dir": "s", "stream_tag": "h"},
+        repo_root=tmp_path, track_root=tracks_a, diag_root=tmp_path / "diag",
+        year_start=2000, year_end=2000, init_months=[5], members=["EN00"], parset="set1",
+        leads=[1], seasons=["NH_JJASON"], basin_defs={},
+        track_config=TrackDensityConfig(box_grid_size=30.0), track_settings={},
+        ibtracs_file=None,
+    )
+    track = diagnostics._track_path(tracks_a, "p_2000050100", "EN00", "set1")
+    track.parent.mkdir(parents=True)
+    track.write_text("first tracks")
+
+    assert diagnostics.ensure_experiment_diagnostic(**args)[1] == "built"
+    assert diagnostics.ensure_experiment_diagnostic(**args, cache_mode="require")[1] == "reused"
+
+    # Tracks rebuilt elsewhere (e.g. by 7a): new receipt and new track contents.
+    track.with_suffix(".inputs.json").write_text("{}")
+    track.write_text("rebuilt tracks, longer")
+    with pytest.raises(FileNotFoundError, match="stale"):
+        diagnostics.ensure_experiment_diagnostic(**args, cache_mode="require")
+    assert diagnostics.ensure_experiment_diagnostic(**args)[1] == "built"
+    assert diagnostics.ensure_experiment_diagnostic(**args, cache_mode="require")[1] == "reused"
+
+    # A different track archive is a different input.
+    with pytest.raises(FileNotFoundError, match="stale"):
+        diagnostics.ensure_experiment_diagnostic(
+            **{**args, "track_root": tmp_path / "tracks_b"}, cache_mode="require"
+        )
