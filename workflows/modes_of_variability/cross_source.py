@@ -195,16 +195,34 @@ def _observations_at_target_times(observation: xr.DataArray, times: xr.DataArray
     return monthly.reindex(time=years)
 
 
+def _ensemble_mean_at(product: xr.Dataset, lead, times: xr.DataArray) -> xr.DataArray:
+    forecast = product["mode_index"].sel(L=lead).rename(Y="time")
+    forecast = forecast.assign_coords(time=("time", times.dt.year.values))
+    return forecast.mean("M")
+
+
 def build_common_skill_cache(
-    products: Mapping[str, xr.Dataset], observation: xr.DataArray
+    products: Mapping[str, xr.Dataset],
+    observation: xr.DataArray,
+    *,
+    cohort_products: Mapping[str, xr.Dataset] | None = None,
 ) -> xr.Dataset:
     """Compute comparable projected-index skill on one shared source cohort.
 
     The returned cache is deliberately limited to leads shared by every source.
-    It records paired sample coverage so plots cannot imply that longer
-    source-only horizons contributed to a joint metric.
+    At each lead every source is scored on the same target years: those where
+    the observation and every cohort source (default: all ``products``) have a
+    value. ``cohort_products`` lets a grouped comparison (one source split into
+    its models) keep the cohort of the compared systems; a split-out model is
+    then scored on the cohort years it covers. Paired sample coverage is
+    recorded so plots cannot imply that longer source-only horizons
+    contributed to a joint metric.
     """
     aligned = align_common_mode_products(products)
+    cohort = (
+        aligned if cohort_products is None
+        else align_common_mode_products(cohort_products)
+    )
     sources = list(aligned)
     first = aligned[sources[0]]
     records: dict[str, list[xr.DataArray]] = {
@@ -214,12 +232,15 @@ def build_common_skill_cache(
     for lead in first.L.values:
         times = first["valid_time"].sel(L=lead)
         observed = _observations_at_target_times(observation, times)
+        common = observed.notnull()
+        for product in cohort.values():
+            common = common & _ensemble_mean_at(product, lead, times).notnull()
         per_source: dict[str, list[float]] = {name: [] for name in records}
         for source, product in aligned.items():
             forecast = product["mode_index"].sel(L=lead).rename(Y="time")
             forecast = forecast.assign_coords(time=("time", times.dt.year.values))
             ensemble_mean = forecast.mean("M")
-            paired = ensemble_mean.notnull() & observed.notnull()
+            paired = common & ensemble_mean.notnull()
             sample_count = int(paired.sum())
             coverage = sample_count / int(times.size)
             values = ensemble_mean.where(paired, drop=True)
@@ -257,7 +278,7 @@ def build_common_skill_cache(
         dims="L", coords={"L": first.L},
     )
     result.attrs.update(
-        sample_alignment="identical source-intersection target times by lead",
+        sample_alignment="identical cohort-intersection target years by lead",
         source_only_longer_leads="excluded from this comparison cache",
         eof_strategy=str(first.attrs["eof_strategy"]),
         common_basis_reference=str(first.attrs["common_basis_reference"]),
@@ -1117,7 +1138,9 @@ def build_model_mean_common_skill_cache(
         name = f"{source}:{model}"
         expanded[name] = products[source].sel(M=labels)
         model_sources.append(name)
-    raw = build_common_skill_cache(expanded, observation)
+    # The cohort is set by the compared systems (NMME as one system), so the
+    # per-model split does not shrink the years of the other sources.
+    raw = build_common_skill_cache(expanded, observation, cohort_products=products)
     source_order = list(products)
     variables = {}
     for variable in raw.data_vars:

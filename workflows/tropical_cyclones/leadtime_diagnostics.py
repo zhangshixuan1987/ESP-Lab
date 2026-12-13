@@ -155,7 +155,7 @@ def _read_track_frames(metadata, point_wind_min=None, dask_client=None):
     return [frame for frame in frames if not frame.empty]
 
 
-def _add_season_and_lead(points, leads, years):
+def _add_season_and_lead(points, leads, years, seasons=("NH_JJASON", "SH_DJFMAM")):
     if points.empty:
         return pd.DataFrame(columns=list(points.columns) + ["season", "season_year", "lead"])
     pieces = []
@@ -181,6 +181,7 @@ def _add_season_and_lead(points, leads, years):
     ).astype(int)
     return result[
         result.lead.isin(leads) & result.season_year.isin(years)
+        & result.season.isin(list(seasons))
     ].drop(columns="season_start_month")
 
 
@@ -208,6 +209,8 @@ def _basin_mask(basin_defs, seasons, lat, lon):
         name="basin_mask",
     )
     for basin, spec in basin_defs.items():
+        if spec["season"] not in seasons:  # basin of an unrequested season: all zero
+            continue
         lon0, lon1 = spec["lon"]
         lat0, lat1 = spec["lat"]
         mask.loc[
@@ -257,7 +260,7 @@ def _add_observations(dataset, *, ibtracs_file, years, seasons, config,
     sh["year"] = np.where(sh.time.dt.month == 12, sh.time.dt.year, sh.time.dt.year - 1)
     pieces.append(sh)
     obs = pd.concat(pieces, ignore_index=True)
-    obs = obs[obs.year.isin(years)]
+    obs = obs[obs.year.isin(years) & obs.season.isin(list(seasons))]
     density = xr.DataArray(
         np.zeros((len(seasons), len(years), len(lat), len(lon)), dtype=np.float32),
         dims=("season", "year", "lat", "lon"),
@@ -345,13 +348,13 @@ def ensure_experiment_diagnostic(
         for lead in leads:
             start = init + pd.DateOffset(months=int(lead))
             season = "NH_JJASON" if start.month == 6 else "SH_DJFMAM" if start.month == 12 else None
-            if season and start.year in years:
+            if season in seasons and start.year in years:
                 samples.loc[dict(season=season, lead=lead, year=start.year)] += 1
     frames = _read_track_frames(
         metadata, point_wind_min=point_wind_min, dask_client=dask_client
     )
     tracks = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-    points = _add_season_and_lead(tracks, leads, years)
+    points = _add_season_and_lead(tracks, leads, years, seasons)
     if track_config.method == "box":
         lat = np.arange(-90.0, 90.0 + track_config.box_grid_size / 2, track_config.box_grid_size)
         lon = np.arange(0.0, 360.0, track_config.box_grid_size)

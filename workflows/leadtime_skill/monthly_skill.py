@@ -24,6 +24,33 @@ MONTHLY_SKILL_VARIABLES = (
 )
 
 
+DEFAULT_MONTHLY_LEADS = (1, 24)
+OPTIONAL_MONTHLY_SETTINGS = ("lead_start", "lead_end", "observations_are_anomalies")
+
+
+def monthly_skill_settings(
+    *, climatology_years, lead_start, lead_end, detrend, observations_are_anomalies,
+) -> dict[str, object]:
+    """Score-affecting settings recorded in, and checked against, the cache.
+
+    ``detrend`` and the climatology years use the attribute names the callers
+    already store. The lead range and the anomaly flag are recorded only when
+    they differ from the defaults (L=1..24, anomalies computed here), so caches
+    written before these keys existed remain valid for the default settings.
+    """
+    settings: dict[str, object] = {
+        "detrend": int(bool(detrend)),
+        "climatology_year_start": int(climatology_years[0]),
+        "climatology_year_end": int(climatology_years[1]),
+    }
+    if (int(lead_start), int(lead_end)) != DEFAULT_MONTHLY_LEADS:
+        settings["lead_start"] = int(lead_start)
+        settings["lead_end"] = int(lead_end)
+    if observations_are_anomalies:
+        settings["observations_are_anomalies"] = 1
+    return settings
+
+
 def produce_monthly_skill_cache(
     model_anomaly: xr.DataArray,
     valid_time: xr.DataArray,
@@ -47,10 +74,29 @@ def produce_monthly_skill_cache(
     drivers while guaranteeing one ACC/nRMSE cache contract.
     """
     path = Path(cache_path)
-    attrs = {**expected_attrs, "frequency": "monthly", "cache_kind": "monthly_skill_v1"}
+    attrs = {
+        **expected_attrs,
+        **monthly_skill_settings(
+            climatology_years=climatology_years,
+            lead_start=lead_start,
+            lead_end=int(model_anomaly.sizes["L"]) if lead_end is None else lead_end,
+            detrend=detrend,
+            observations_are_anomalies=observations_are_anomalies,
+        ),
+        "frequency": "monthly",
+        "cache_kind": "monthly_skill_v1",
+    }
     compatible, _ = cache_status(
         path, expected_attrs=attrs, required_variables=MONTHLY_SKILL_VARIABLES
     )
+    if compatible:
+        # A default request must not take a cache that records a non-default
+        # optional setting (absent keys mean the default).
+        with xr.open_dataset(path) as dataset:
+            compatible = not any(
+                key in dataset.attrs and key not in attrs
+                for key in OPTIONAL_MONTHLY_SETTINGS
+            )
     if compatible and not force_compute:
         return load_netcdf(path)
 

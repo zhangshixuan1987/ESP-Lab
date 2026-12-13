@@ -329,23 +329,6 @@ def prepare_atmospheric_observation(
     spec = ATMOSPHERIC_VARIABLES[variable]
     settings = _input_settings(config)
     root = Path(config["paths"]["diag_root"])
-    if not force:
-        from workflows.diagnostics.sst_teleconnections import atmospheric_candidates, select_cache
-
-        _, candidates = atmospheric_candidates("E3SM-FOSIRL", 1, variable, diag_root=root)
-        try:
-            return select_cache(
-                candidates, required_vars=("observation",),
-                expected_attrs={
-                    "variable": variable,
-                    "target_grid": _target_grid_identity(config),
-                    "regridding_method": str(_regrid(config)["method"]),
-                },
-                description=f"prepared {variable} observation",
-                allow_ambiguous=True,
-            )
-        except FileNotFoundError:
-            pass
     obs_root = str(settings.get(
         "observation_root", str(env_paths.obs_root())
     ))
@@ -371,6 +354,22 @@ def prepare_atmospheric_observation(
             if variable == "SST" else "leadtime_skill_units_v1"
         ),
     }
+    if not force:
+        from workflows.diagnostics.sst_teleconnections import atmospheric_candidates, select_cache
+
+        _, candidates = atmospheric_candidates("E3SM-FOSIRL", 1, variable, diag_root=root)
+        try:
+            # The full provenance, observation identity included, so a new
+            # observation root, revision or source file is never served from
+            # an older cache.
+            return select_cache(
+                candidates, required_vars=("observation",),
+                expected_attrs=expected,
+                description=f"prepared {variable} observation",
+                allow_ambiguous=True,
+            )
+        except FileNotFoundError:
+            pass
     # Same fixed name as the 1a notebooks; provenance is in `expected`, stored
     # in the file's attributes.
     path = leadtime_acc_dir(

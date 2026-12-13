@@ -627,3 +627,16 @@ def test_observation_mask_follows_the_configured_output_directory(tmp_path):
     trial = tmp_path / "observations" / "sst_index" / "timeseries"
     assert MODULE._obs_fixed_dir(trial) == tmp_path / "observations" / "fixed"
     assert MODULE._obs_fixed_dir(tmp_path / "indices") == tmp_path / "indices" / "fixed"
+
+
+def test_native_eli_receives_the_explicit_start_years():
+    args = SimpleNamespace(
+        init_months=[2, 5], year_start=1980, year_end=2018,
+        e3sm_init_years={2: [2010, 1995, 2000], 8: [2001]},
+    )
+    assert MODULE._explicit_init_years(args) == {2: [1995, 2000, 2010]}
+    assert MODULE._explicit_init_years(SimpleNamespace(init_months=[5], e3sm_init_years=None)) == {}
+
+    # The native ELI call passes exactly these years.
+    source = Path(MODULE.__file__).read_text()
+    assert "init_years=_explicit_init_years(args)," in source

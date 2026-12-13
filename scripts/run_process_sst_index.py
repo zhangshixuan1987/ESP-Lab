@@ -358,6 +358,21 @@ def _e3sm_init_years(args: argparse.Namespace) -> dict[int, list[int]]:
     }
 
 
+def _explicit_init_years(args: argparse.Namespace) -> dict[int, list[int]]:
+    """Only the months that ``--init-years-by-month`` sets explicitly.
+
+    Native ELI treats every listed start as required and leaves a missing
+    start in the default span as NaN, so it gets the override rather than the
+    fully resolved mapping; both paths then cover the same start years.
+    """
+    override = dict(getattr(args, "e3sm_init_years", None) or {})
+    return {
+        int(month): sorted(int(year) for year in years)
+        for month, years in override.items()
+        if int(month) in {int(m) for m in args.init_months}
+    }
+
+
 def resolve_e3sm_field(args: argparse.Namespace) -> str:
     """Select SST when it completely covers the request, otherwise select TS."""
     requested = getattr(args, "e3sm_field", "auto")
@@ -611,6 +626,7 @@ def process_e3sm(args: argparse.Namespace) -> None:
             init_months=args.init_months,
             year_start=args.year_start,
             year_end=args.year_end,
+            init_years=_explicit_init_years(args),
             nlead=args.nlead,
             nens=args.e3sm_nens,
             workers=min(args.workers, 1) if args.workers > 0 else 1,

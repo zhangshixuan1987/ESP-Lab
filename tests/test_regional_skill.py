@@ -235,3 +235,34 @@ def test_land_monthly_skill_provenance_covers_reference_preprocessing(tmp_path, 
     for change in ({"scale": 1000.0}, {"offset": 1.0},
                    {"mask_negative_categorical_flags": False}, {"is_anomaly": True}):
         assert provenance(**change) != baseline, change
+
+
+def test_monthly_skill_cache_is_not_reused_for_other_calculation_settings(tmp_path, monkeypatch):
+    from workflows.leadtime_skill import monthly_skill as mskill
+
+    rng = np.random.default_rng(1)
+    years, nlead = np.arange(2000, 2008), 3
+    valid = np.array([[pd.Timestamp(y, 5, 15) + pd.DateOffset(months=l + 1) for l in range(nlead)]
+                      for y in years], dtype="datetime64[ns]")
+    time = xr.DataArray(valid, dims=("Y", "L"), coords={"Y": years, "L": np.arange(1, nlead + 1)})
+    model = xr.DataArray(rng.normal(size=(len(years), nlead, 3, 1, 1)), dims=("Y", "L", "M", "lat", "lon"),
+                         coords={"Y": years, "L": np.arange(1, nlead + 1), "lat": [0.0], "lon": [0.0]})
+    obs_time = pd.date_range("1999-01-01", "2009-12-01", freq="MS") + pd.Timedelta(days=14)
+    obs = xr.DataArray(rng.normal(size=(len(obs_time), 1, 1)), dims=("time", "lat", "lon"),
+                       coords={"time": obs_time, "lat": [0.0], "lon": [0.0]})
+    path = tmp_path / "skill.nc"
+    base = dict(climatology_years=(2000, 2007), cache_path=path, expected_attrs={"field": "X"})
+
+    produce_monthly_skill_cache(model, time, obs, **base).close()
+    calls = []
+    original = mskill.compute_monthly_skill_lead_range
+    monkeypatch.setattr(mskill, "compute_monthly_skill_lead_range",
+                        lambda *a, **k: calls.append(k) or original(*a, **k))
+
+    produce_monthly_skill_cache(model, time, obs, **base).close()
+    assert calls == []  # same settings: reused
+    for change in ({"detrend": False}, {"climatology_years": (2001, 2006)},
+                   {"lead_start": 2}, {"observations_are_anomalies": True}):
+        produce_monthly_skill_cache(model, time, obs, **{**base, **change}).close()
+        produce_monthly_skill_cache(model, time, obs, **base).close()
+    assert len(calls) == 8  # every changed setting, and each return to the default, recomputes

@@ -115,9 +115,11 @@ def compute_track_density_box(
             ]
         )
 
-    # Treat longitude cyclically.
+    # Longitude is cyclic only on a full-circle grid; on a regional grid a
+    # point outside the edges is outside the region, not wrapped into it.
     lon_hist = lon.copy()
-    lon_hist[lon_hist >= lon_edges[-1]] -= lon_max
+    if np.isclose(lon_edges[-1] - lon_edges[0], 360.0):
+        lon_hist[lon_hist >= lon_edges[-1]] -= 360.0
 
     count, _, _ = np.histogram2d(lat, lon_hist, bins=[lat_edges, lon_edges])
 

@@ -160,3 +160,60 @@ def test_diagnostic_cache_follows_the_track_inputs(tmp_path, monkeypatch):
         diagnostics.ensure_experiment_diagnostic(
             **{**args, "track_root": tmp_path / "tracks_b"}, cache_mode="require"
         )
+
+
+def test_diagnostic_with_only_one_requested_season_ignores_the_other(tmp_path, monkeypatch):
+    import pandas as pd
+    import xarray as xr
+    from workflows.tropical_cyclones import leadtime_diagnostics as diagnostics
+    from workflows.tropical_cyclones.track_density import TrackDensityConfig
+
+    init = pd.Timestamp(2000, 5, 1)
+    frame = pd.DataFrame({
+        "case": "p_2000050100", "member": "EN00", "storm_id": [0, 0, 1, 1],
+        "lon": [140.0, 141.0, 160.0, 161.0], "lat": [15.0, 16.0, -15.0, -16.0],
+        "wind": 40.0, "init_time": init,
+        "time": [pd.Timestamp(2000, 8, 1), pd.Timestamp(2000, 8, 2),
+                 pd.Timestamp(2000, 12, 1), pd.Timestamp(2000, 12, 2)],
+    })
+    monkeypatch.setattr(diagnostics, "ensure_tracks", lambda **_kwargs: None)
+    monkeypatch.setattr(diagnostics, "_read_track_frames", lambda *a, **k: [frame])
+    track = diagnostics._track_path(tmp_path, "p_2000050100", "EN00", "set1")
+    track.parent.mkdir(parents=True)
+    track.write_text("tracks")
+    basins = {
+        "WNP": {"lon": (100.0, 180.0), "lat": (0.0, 40.0), "season": "NH_JJASON"},
+        "SP": {"lon": (150.0, 240.0), "lat": (-40.0, 0.0), "season": "SH_DJFMAM"},
+    }
+
+    path, status = diagnostics.ensure_experiment_diagnostic(
+        case_key="E3SM", spec={"case_prefix": "p", "sim_dir": "s", "stream_tag": "h"},
+        repo_root=tmp_path, track_root=tmp_path, diag_root=tmp_path / "diag",
+        year_start=2000, year_end=2000, init_months=[5], members=["EN00"], parset="set1",
+        leads=[1, 7], seasons=["NH_JJASON"], basin_defs=basins,
+        track_config=TrackDensityConfig(box_grid_size=30.0), track_settings={},
+        ibtracs_file=None,
+    )
+
+    assert status == "built"
+    with xr.open_dataset(path) as result:
+        assert list(result.season.values) == ["NH_JJASON"]
+        assert float(result.tc_storm_count.sel(season="NH_JJASON", lead=1, year=2000)) == 1.0
+        assert int(result.sample_count.sel(lead=1, year=2000)) == 1
+        assert int(result.basin_mask.sel(basin="SP").sum()) == 0
+
+
+def test_box_density_wraps_only_a_full_circle_grid():
+    from workflows.tropical_cyclones.track_density import compute_track_density_box
+
+    # Regional 100-180E grid: a point at 300E is outside, not counted at 120E.
+    regional = compute_track_density_box(
+        lat=[10.0, 10.0], lon=[120.0, 300.0], grid_size=20.0,
+        lat_min=0.0, lat_max=20.0, lon_min=110.0, lon_max=180.0,
+    )
+    assert float(regional.sum()) == 1.0
+    assert float(regional.sel(lat=0.0, lon=110.0, method="nearest").sum()) == 0.0
+
+    # Global grid: a point just below 360E still lands in the first box.
+    full = compute_track_density_box(lat=[0.0], lon=[358.0], grid_size=30.0, lat_min=0.0, lat_max=0.0)
+    assert float(full.sel(lon=0.0, lat=0.0)) == 1.0

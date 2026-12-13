@@ -134,6 +134,46 @@ def test_build_common_skill_cache_records_shared_cohort_and_coverage():
 
 
 
+def _years_product(values, members=("member",)):
+    product = _product()
+    data = np.asarray(values, dtype=float).reshape(4, 1, -1).repeat(3, axis=1)
+    return product.drop_vars("M").assign(
+        mode_index=(("Y", "L", "M"), data)
+    ).assign_coords(M=list(members))
+
+
+def test_common_skill_scores_every_source_on_the_same_years():
+    rng = np.random.default_rng(3)
+    times = np.array(["1991-04-15", "1992-04-15", "1993-04-15", "1994-04-15"], dtype="datetime64[ns]")
+    observation = xr.DataArray(rng.normal(size=4), dims="time", coords={"time": times})
+    full = _years_product(rng.normal(size=(4, 1)))
+    gappy = _years_product([[0.3], [np.nan], [-0.2], [0.8]])  # 1992 missing
+
+    result = build_common_skill_cache({"e3sm": full, "smyle": gappy}, observation)
+    np.testing.assert_array_equal(result.sample_count, 3)
+    # e3sm is scored on 1991, 1993 and 1994 only, exactly as if 1992 were absent.
+    subset = build_common_skill_cache(
+        {"e3sm": full.isel(Y=[0, 2, 3]), "smyle": gappy.isel(Y=[0, 2, 3])}, observation
+    )
+    np.testing.assert_allclose(result.corr.sel(source="e3sm"), subset.corr.sel(source="e3sm"))
+
+
+def test_grouped_nmme_models_do_not_shrink_the_cohort_of_other_systems():
+    from workflows.modes_of_variability.cross_source import build_model_mean_common_skill_cache
+
+    rng = np.random.default_rng(4)
+    times = np.array(["1991-04-15", "1992-04-15", "1993-04-15", "1994-04-15"], dtype="datetime64[ns]")
+    observation = xr.DataArray(rng.normal(size=4), dims="time", coords={"time": times})
+    e3sm = _years_product(rng.normal(size=(4, 1)))
+    # Model B has no 1991 forecast; the NMME system still covers every year.
+    nmme = _years_product(
+        [[0.1, np.nan], [0.4, -0.3], [-0.5, 0.2], [0.9, 0.6]], members=("A:r1", "B:r1")
+    )
+
+    result = build_model_mean_common_skill_cache({"e3sm": e3sm, "nmme": nmme}, observation)
+    np.testing.assert_array_equal(result.sample_count.sel(source="e3sm"), 4)
+
+
 def test_native_skill_cache_retains_source_periods_and_native_leads(tmp_path):
     e3sm = _product(leads=(3, 6, 9, 12))
     nmme = _product(leads=(3, 6, 9)).isel(Y=slice(1, None))
