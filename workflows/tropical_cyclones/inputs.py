@@ -29,6 +29,9 @@ def track_paths(root, case, member, parset):
     return base / f"{stem}_track.txt", base / f"{stem}_hist.nc"
 
 
+PATH_OPTIONS = frozenset({"sim_dir", "te_bin", "connect_file", "nco_bin"})
+
+
 def ensure_tracks(*, repo_root, track_root, cases, members, parsets, settings,
                   mode="auto", runner=None):
     """Reuse complete legacy pairs, or build missing/stale pairs with the CLI.
@@ -48,8 +51,14 @@ def ensure_tracks(*, repo_root, track_root, cases, members, parsets, settings,
     # The CLI runs in repo_root, so relative paths must not depend on the caller's cwd.
     absolute = lambda path: Path(os.path.abspath(path))  # noqa: E731
     repo_root, track_root = absolute(repo_root), absolute(track_root)
-    settings = {key: absolute(value) if isinstance(value, Path) else value
-                for key, value in settings.items()}
+    # Strings name paths too; an empty string keeps its meaning (structured
+    # tracking for connect_file, executables on PATH for te_bin/nco_bin).
+    settings = {
+        key: absolute(value) if isinstance(value, Path) or (
+            key in PATH_OPTIONS and isinstance(value, str) and value
+        ) else value
+        for key, value in settings.items()
+    }
     report = {"reused": 0, "legacy_reused": 0, "built": 0}
     script = Path(repo_root) / "scripts" / "run_process_tc_track_e3sm.py"
     stale = []

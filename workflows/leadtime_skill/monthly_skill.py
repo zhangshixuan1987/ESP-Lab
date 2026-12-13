@@ -343,6 +343,9 @@ def build_atmospheric_monthly_skill_caches(
     grid_name, grid_token = _grid_names(grid_degrees)
     obs = _open_reference(cfg, field, observation_root)
     pre_regrid_convert = cfg.get("pre_regrid_convert") or (lambda data: data)
+    # Both choose the raw data read below, so both are part of the cache identity.
+    model_name = str(cfg.get("model_variable", field))
+    model_realm = str(cfg.get("model_realm", "atm"))
     try:
         obs_name = str(cfg["obs_variable"])
         obs_ready = cfg["obs_convert"](_on_grid(obs[obs_name], target, field=obs_name))
@@ -365,6 +368,7 @@ def build_atmospheric_monthly_skill_caches(
                     observation=_observation_source(cfg, observation_root),
                     model=Path(raw_model_root).resolve() / str(case["case_prefix"]),
                     members=",".join(members), nlead=int(nlead),
+                    model_variable=model_name, model_realm=model_realm,
                 )
                 if not force_compute and _cache_is_current(path, attrs, provenance):
                     print(f"Reusing monthly skill cache: {path}")
@@ -378,14 +382,13 @@ def build_atmospheric_monthly_skill_caches(
                     data_dir=str(raw_model_root),
                     case_prefix=str(case["case_prefix"]), members=list(members),
                     init_tags=data_access_e3sm.build_init_tags(years, init_month),
-                    field=str(cfg.get("model_variable", field)), nlead=int(nlead),
-                    chunks={}, realm=str(cfg.get("model_realm", "atm")),
+                    field=model_name, nlead=int(nlead),
+                    chunks={}, realm=model_realm,
                     grid="180x360_aave", freq="monthly", ts_split="2yr",
                     engine="netcdf4", require_all_members=True,
                     verify_field_name=True, verify_coverage=True,
                 )
                 try:
-                    model_name = str(cfg.get("model_variable", field))
                     model = pre_regrid_convert(monthly[model_name]).rename(field)
                     model = cfg["model_convert"](_on_grid(model, target, field=field))
                     anomaly, _ = stats.remove_drift(

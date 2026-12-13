@@ -237,6 +237,42 @@ def test_land_monthly_skill_provenance_covers_reference_preprocessing(tmp_path, 
         assert provenance(**change) != baseline, change
 
 
+def test_monthly_skill_provenance_covers_model_variable_and_realm(tmp_path, monkeypatch):
+    from workflows.leadtime_skill import monthly_skill as mskill
+
+    class _Reference(dict):
+        def close(self):
+            pass
+
+    checked = []
+    monkeypatch.setattr(mskill, "_open_reference", lambda *_a: _Reference(sst=None))
+    monkeypatch.setattr(mskill, "_on_grid", lambda data, *_a, **_k: data)
+    monkeypatch.setattr(
+        mskill, "_cache_is_current",
+        lambda _path, _attrs, provenance: checked.append(provenance) or True,
+    )
+    config = {"obs_product": "HadISST", "obs_variable": "sst", "obs_year_start": 1980,
+              "obs_year_end": 2018, "model_convert": lambda d: d, "obs_convert": lambda d: d}
+
+    def provenance(**changes):
+        mskill.build_atmospheric_monthly_skill_caches(
+            field="SST", source_tags={"E3SM": "tag"},
+            cases={"E3SM": {"cache_tag": "tag", "case_prefix": "p"}},
+            variable_config={**config, **changes}, diagnostic_root=tmp_path,
+            raw_model_root=tmp_path, observation_root=tmp_path, year_end=2001,
+            initialization_months=(5,),
+        )
+        return checked.pop()
+
+    baseline = provenance(model_variable="timeMonthly_avg_activeTracers_temperature",
+                          model_realm="ocn")
+    assert baseline["input_model_variable"] == "timeMonthly_avg_activeTracers_temperature"
+    assert baseline["input_model_realm"] == "ocn"
+    assert provenance(model_variable="TS", model_realm="ocn") != baseline
+    assert provenance(model_variable="timeMonthly_avg_activeTracers_temperature",
+                      model_realm="atm") != baseline
+
+
 def test_monthly_skill_cache_is_not_reused_for_other_calculation_settings(tmp_path, monkeypatch):
     from workflows.leadtime_skill import monthly_skill as mskill
 

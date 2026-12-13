@@ -89,6 +89,35 @@ def test_relative_roots_resolve_against_the_callers_directory(tmp_path, monkeypa
     assert all(path.is_file() for path in track_paths(caller_dir / "outputs", "case", "member", "set1"))
 
 
+def test_string_path_options_resolve_against_the_callers_directory(tmp_path, monkeypatch):
+    caller_dir, repo = tmp_path / "caller", tmp_path / "repo"
+    caller_dir.mkdir()
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "run_process_tc_track_e3sm.py").write_text("")
+    monkeypatch.chdir(caller_dir)
+    calls = []
+
+    def fake_cli(cmd, *, cwd, **_kwargs):
+        calls.append(cmd)
+        for path in track_paths(caller_dir / "outputs", "case", "member", "set1"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("tracked")
+
+    ensure_tracks(
+        repo_root=repo, track_root="outputs", cases=["case"], members=["member"],
+        parsets=["set1"], runner=fake_cli,
+        settings={"sim_dir": "sims", "te_bin": "", "connect_file": "", "stream_tag": "h2"},
+    )
+    cmd = calls[0]
+    receipt = track_paths(caller_dir / "outputs", "case", "member", "set1")[0].with_suffix(".inputs.json")
+    assert cmd[cmd.index("--sim-dir") + 1] == str(caller_dir / "sims")
+    assert json.loads(receipt.read_text())["sim_dir"] == str(caller_dir / "sims")
+    # Empty strings keep selecting structured tracking and PATH executables.
+    assert cmd[cmd.index("--te-bin") + 1] == ""
+    assert cmd[cmd.index("--connect-file") + 1] == ""
+    assert cmd[cmd.index("--stream-tag") + 1] == "h2"
+
+
 def test_build_holds_the_case_lock_until_the_receipt_is_published(tracking_pair):
     args, track, hist, receipt = tracking_pair
     lock_dir = args["track_root"] / "case" / ".set1_tc_inputs.lock.d"
@@ -217,3 +246,46 @@ def test_box_density_wraps_only_a_full_circle_grid():
     # Global grid: a point just below 360E still lands in the first box.
     full = compute_track_density_box(lat=[0.0], lon=[358.0], grid_size=30.0, lat_min=0.0, lat_max=0.0)
     assert float(full.sel(lon=0.0, lat=0.0)) == 1.0
+
+
+NATIVE_TRACK = (
+    "start\t2\t2000\t8\t1\t0\n"
+    "\t18731\t301.5\t15.0\t9.9e+04\t2.0e+01\t1.0e+01\t2000\t8\t1\t0\n"
+    "\t18729\t302.0\t15.5\t9.8e+04\t2.5e+01\t1.0e+01\t2000\t8\t1\t6\n"
+)
+# Same storm as StitchNodes writes it on a structured lat/lon grid (i j indices).
+STRUCTURED_TRACK = (
+    "start\t2\t2000\t8\t1\t0\n"
+    "\t10\t20\t301.5\t15.0\t9.9e+04\t2.0e+01\t1.0e+01\t2000\t8\t1\t0\n"
+    "\t11\t20\t302.0\t15.5\t9.8e+04\t2.5e+01\t1.0e+01\t2000\t8\t1\t6\n"
+)
+
+
+@pytest.mark.parametrize("text", [NATIVE_TRACK, STRUCTURED_TRACK], ids=["native", "structured"])
+def test_both_track_readers_parse_native_and_structured_layouts(tmp_path, text):
+    import pandas as pd
+    from workflows.tropical_cyclones import leadtime_diagnostics as diagnostics
+    from workflows.tropical_cyclones.track_density import read_stitch_nodes_tracks
+
+    path = tmp_path / "case_2000050100" / "EN00" / "post" / "atm" / "tc-analysis" / "track.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    expected_time = [pd.Timestamp(2000, 8, 1, 0), pd.Timestamp(2000, 8, 1, 6)]
+    for frame in (read_stitch_nodes_tracks([path]),
+                  diagnostics._read_track(path, "case_2000050100", "EN00")):
+        assert frame.lon.tolist() == [301.5, 302.0]
+        assert frame.lat.tolist() == [15.0, 15.5]
+        assert frame.wind.tolist() == [20.0, 25.0]
+        assert frame.time.tolist() == expected_time
+
+
+def test_unrecognized_track_layout_raises_instead_of_dropping_storms(tmp_path):
+    from workflows.tropical_cyclones import leadtime_diagnostics as diagnostics
+    from workflows.tropical_cyclones.track_density import read_stitch_nodes_tracks
+
+    path = tmp_path / "track.txt"
+    path.write_text("start\t1\t2000\t8\t1\t0\n\t301.5\t15.0\t9.9e+04\t2000\t8\t1\t0\n")
+    with pytest.raises(ValueError, match="track.txt"):
+        read_stitch_nodes_tracks([path])
+    with pytest.raises(ValueError, match="track.txt"):
+        diagnostics._read_track(path, "case_2000050100", "EN00")

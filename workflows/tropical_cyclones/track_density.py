@@ -286,6 +286,34 @@ def compute_track_density(
     raise ValueError(f"Unknown track-density method: {selected_method!r}")
 
 
+# StitchNodes writes the grid index columns, then the --in_fmt fields
+# (lon,lat,slp,wind,zs), then year month day hour. A native-grid run
+# (--in_connect) has one index column; a structured lat/lon run has two.
+STITCH_NODES_INDEX_COLUMNS = {10: 1, 11: 2}
+
+
+def parse_stitch_nodes_point(fields: list[str]) -> dict:
+    """Parse one StitchNodes point line for either grid layout."""
+    try:
+        n_index = STITCH_NODES_INDEX_COLUMNS[len(fields)]
+    except KeyError:
+        raise ValueError(
+            f"Unrecognized StitchNodes point layout with {len(fields)} columns; "
+            "expected 10 (native grid) or 11 (structured grid)."
+        ) from None
+    lon, lat, slp, wind, zs = (float(value) for value in fields[n_index:n_index + 5])
+    year, month, day, hour = (int(value) for value in fields[n_index + 5:])
+    return {
+        "node": int(float(fields[0])),
+        "lon": lon % 360.0,
+        "lat": lat,
+        "slp": slp,
+        "wind": wind,
+        "zs": zs,
+        "time": pd.Timestamp(year=year, month=month, day=day, hour=hour),
+    }
+
+
 def read_stitch_nodes_tracks(track_files: list[str | Path], workflows_dir=None) -> pd.DataFrame:
     """
     Parse a list of TempestExtremes StitchNodes track files and combine them into a single DataFrame.
@@ -334,37 +362,21 @@ def read_stitch_nodes_tracks(track_files: list[str | Path], workflows_dir=None) 
 
         try:
             with open(path) as fh:
-                for line in fh:
+                for line_number, line in enumerate(fh, start=1):
                     s = line.strip()
                     if not s or s.startswith("#"):
                         continue
                     if s.startswith("start"):
                         storm_id += 1
                         continue
-
-                    parts = s.split()
-                    if len(parts) < 10:
-                        continue
-
+                    point = parse_stitch_nodes_point(s.split())
                     rows.append({
-                        "case": case,
-                        "member": member,
-                        "storm_id": storm_id,
-                        "node": int(float(parts[0])),
-                        "lon": float(parts[1]) % 360.0,
-                        "lat": float(parts[2]),
-                        "slp": float(parts[3]),
-                        "wind": float(parts[4]),
-                        "zs": float(parts[5]),
-                        "time": pd.Timestamp(
-                            year=int(parts[6]), month=int(parts[7]),
-                            day=int(parts[8]), hour=int(parts[9]),
-                        ),
-                        "init_time": init_time,
+                        "case": case, "member": member, "storm_id": storm_id,
+                        **point, "init_time": init_time,
                     })
-        except Exception as e:
-            print(f"Error parsing track file {path}: {e}")
-            continue
+        except ValueError as error:
+            # A file that cannot be parsed must not silently lose its storms.
+            raise ValueError(f"Cannot parse track file {path} line {line_number}: {error}") from error
 
         if rows:
             all_dfs.append(pd.DataFrame(rows))
@@ -388,8 +400,8 @@ def read_stitch_nodes_tracks_parallel(
     """Parse track files concurrently when a Dask client is available.
 
     Results are gathered as ordinary pandas frames so downstream plotting and
-    grouping retain exactly the serial implementation's behavior. Missing or
-    malformed files follow :func:`read_stitch_nodes_tracks` semantics.
+    grouping retain exactly the serial implementation's behavior. Missing files
+    are skipped and malformed files raise, as in :func:`read_stitch_nodes_tracks`.
     """
     paths = [Path(path) for path in track_files]
     if client is None or len(paths) < 2:

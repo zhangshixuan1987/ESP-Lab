@@ -20,6 +20,11 @@
 set -uo pipefail
 
 : "${RUN_LIST:?RUN_LIST must name a run-list file}"
+# Without this check an unreadable list would run nothing and still exit 0.
+if [[ ! -r "${RUN_LIST}" ]]; then
+  echo "RUN_LIST ${RUN_LIST} is missing or unreadable" >&2
+  exit 1
+fi
 ESP_LAB_ROOT="${ESP_LAB_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}"
 PYTHON="${PYTHON:-/global/common/software/e3sm/zhan391/e3sm_analysis/bin/python}"
 PARALLEL="${PARALLEL:-4}"
@@ -62,7 +67,7 @@ while read -r -a fields || [[ ${#fields[@]} -gt 0 ]]; do
     wait -n || failed=1
     running=$((running - 1))
   fi
-done < "${RUN_LIST}"
+done < "${RUN_LIST}" || failed=1
 while (( running > 0 )); do
   wait -n || failed=1
   running=$((running - 1))

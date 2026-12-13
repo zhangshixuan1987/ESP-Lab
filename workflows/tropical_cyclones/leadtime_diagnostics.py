@@ -14,7 +14,7 @@ import xarray as xr
 from esp_lab.utils.netcdf_utils import atomic_to_netcdf
 
 from .inputs import ensure_tracks
-from .track_density import TrackDensityConfig, compute_track_density
+from .track_density import TrackDensityConfig, compute_track_density, parse_stitch_nodes_point
 
 
 VALID_CACHE_MODES = {"auto", "require", "rebuild"}
@@ -108,21 +108,19 @@ def _read_track(path, case, member):
             if text.startswith("start"):
                 storm_id += 1
                 continue
-            fields = text.split()
-            if len(fields) < 10:
-                continue
+            try:
+                point = parse_stitch_nodes_point(text.split())
+            except ValueError as error:
+                raise ValueError(f"Cannot parse track file {path}: {error}") from error
             rows.append(
                 {
                     "case": case,
                     "member": member,
                     "storm_id": storm_id,
-                    "lon": float(fields[1]) % 360.0,
-                    "lat": float(fields[2]),
-                    "wind": float(fields[4]),
-                    "time": pd.Timestamp(
-                        year=int(fields[6]), month=int(fields[7]),
-                        day=int(fields[8]), hour=int(fields[9]),
-                    ),
+                    "lon": point["lon"],
+                    "lat": point["lat"],
+                    "wind": point["wind"],
+                    "time": point["time"],
                     "init_time": init_time,
                 }
             )
