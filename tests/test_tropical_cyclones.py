@@ -199,7 +199,7 @@ def test_diagnostic_with_only_one_requested_season_ignores_the_other(tmp_path, m
     with xr.open_dataset(path) as result:
         assert list(result.season.values) == ["NH_JJASON"]
         assert float(result.tc_storm_count.sel(season="NH_JJASON", lead=1, year=2000)) == 1.0
-        assert int(result.sample_count.sel(lead=1, year=2000)) == 1
+        assert int(result.sample_count.sel(season="NH_JJASON", lead=1, year=2000)) == 1
         assert int(result.basin_mask.sel(basin="SP").sum()) == 0
 
 
