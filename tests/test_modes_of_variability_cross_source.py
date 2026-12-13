@@ -174,6 +174,30 @@ def test_grouped_nmme_models_do_not_shrink_the_cohort_of_other_systems():
     np.testing.assert_array_equal(result.sample_count.sel(source="e3sm"), 4)
 
 
+def test_grouped_nmme_line_scores_the_multimodel_forecast_not_mean_model_scores():
+    from workflows.modes_of_variability.cross_source import build_model_mean_common_skill_cache
+
+    times = np.array(["1991-04-15", "1992-04-15", "1993-04-15", "1994-04-15"], dtype="datetime64[ns]")
+    truth = np.array([0.5, -1.0, 1.5, -0.2])
+    observation = xr.DataArray(truth, dims="time", coords={"time": times})
+    error = np.array([0.8, 0.6, -0.9, 0.4])
+    e3sm = _years_product(truth[:, None] + 0.1)
+    # The two models' errors cancel: their equal-weight forecast is the observation.
+    nmme = _years_product(
+        np.column_stack([truth + error, truth - error]), members=("A:r1", "B:r1")
+    )
+
+    result = build_model_mean_common_skill_cache({"e3sm": e3sm, "nmme": nmme}, observation)
+    line = result.sel(source="nmme")
+    np.testing.assert_allclose(line.corr, 1.0)
+    np.testing.assert_allclose(line.rmse, 0.0, atol=1e-12)
+    # Each model alone is worse; the band spans the individual models' skill.
+    assert float(line.model_corr_max.max()) < 1.0
+    assert float(line.model_rmse_min.min()) > 0.0
+    assert int(line.model_count) == 2
+    assert list(result.source.values) == ["e3sm", "nmme"]
+
+
 def test_native_skill_cache_retains_source_periods_and_native_leads(tmp_path):
     e3sm = _product(leads=(3, 6, 9, 12))
     nmme = _product(leads=(3, 6, 9)).isel(Y=slice(1, None))

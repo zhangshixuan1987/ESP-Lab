@@ -1138,21 +1138,18 @@ def build_model_mean_common_skill_cache(
         name = f"{source}:{model}"
         expanded[name] = products[source].sel(M=labels)
         model_sources.append(name)
+    # The grouped line scores the equal-weight multi-model forecast itself (as
+    # nmme_skill does): ACC and RMSE are nonlinear, so the mean of model scores
+    # would miss errors that cancel in the combined forecast. Model scores only
+    # form the min-max band.
+    combined = products[source].drop_dims("M")
+    combined["mode_index"] = nmme_multimodel_mean(products[source]["mode_index"])
+    expanded[source] = combined
     # The cohort is set by the compared systems (NMME as one system), so the
     # per-model split does not shrink the years of the other sources.
     raw = build_common_skill_cache(expanded, observation, cohort_products=products)
     source_order = list(products)
-    variables = {}
-    for variable in raw.data_vars:
-        if "source" not in raw[variable].dims:
-            variables[variable] = raw[variable]
-            continue
-        pieces = []
-        for name in source_order:
-            value = raw[variable].sel(source=model_sources).mean("source") if name == source else raw[variable].sel(source=name)
-            pieces.append(value.expand_dims(source=[name]))
-        variables[variable] = xr.concat(pieces, dim="source")
-    result = xr.Dataset(variables, attrs=raw.attrs)
+    result = raw.sel(source=source_order).copy()
     for metric in ("corr", "rmse"):
         lower, upper = [], []
         for name in source_order:
@@ -1171,7 +1168,10 @@ def build_model_mean_common_skill_cache(
         dims="source", coords={"source": source_order},
     )
     result.attrs["model_mean_source"] = source
-    result.attrs["model_mean_method"] = "equal-weight model ensemble means; min-max model skill range"
+    result.attrs["model_mean_method"] = (
+        "skill of the equal-weight multi-model forecast (mean of model ensemble means); "
+        "min-max of the individual models' skill"
+    )
     return result
 
 
