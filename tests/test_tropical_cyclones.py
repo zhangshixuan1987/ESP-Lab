@@ -248,6 +248,18 @@ def test_box_density_wraps_only_a_full_circle_grid():
     assert float(full.sel(lon=0.0, lat=0.0)) == 1.0
 
 
+def test_box_density_counts_points_on_a_negative_longitude_grid():
+    from workflows.tropical_cyclones.track_density import compute_track_density_box
+
+    # Grid -80..0: a point at -60 (300E once normalised) is inside; 100E is not.
+    density = compute_track_density_box(
+        lat=[10.0, 10.0], lon=[-60.0, 100.0], grid_size=20.0,
+        lat_min=0.0, lat_max=20.0, lon_min=-80.0, lon_max=0.0,
+    )
+    assert float(density.sum()) == 1.0
+    assert float(density.sel(lat=10.0, lon=-60.0, method="nearest")) == 1.0
+
+
 NATIVE_TRACK = (
     "start\t2\t2000\t8\t1\t0\n"
     "\t18731\t301.5\t15.0\t9.9e+04\t2.0e+01\t1.0e+01\t2000\t8\t1\t0\n"

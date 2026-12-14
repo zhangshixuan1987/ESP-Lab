@@ -43,9 +43,17 @@ def _normalized(source: str) -> str:
     return ast.dump(tree, annotate_fields=False, include_attributes=False)
 
 
-def _local_namespace(tree: ast.AST, module: types.ModuleType) -> dict[str, Any]:
-    """Resolve imports made inside a function body (e.g. deferred imports)."""
+def _local_namespace(
+    tree: ast.AST, module: types.ModuleType
+) -> tuple[dict[str, Any], dict[str, tuple[types.ModuleType, str]]]:
+    """Resolve imports made inside a function body (e.g. deferred imports).
+
+    Returns the local names and, for each name bound to a non-module value by
+    ``from ... import``, its ``(defining module, original name)``, so such a
+    constant is hashed where it is assigned rather than looked up in ``module``.
+    """
     names: dict[str, Any] = {}
+    origins: dict[str, tuple[types.ModuleType, str]] = {}
     for node in ast.walk(tree):
         try:
             if isinstance(node, ast.ImportFrom) and (node.module or node.level):
@@ -57,6 +65,8 @@ def _local_namespace(tree: ast.AST, module: types.ModuleType) -> dict[str, Any]:
                     value = getattr(parent, alias.name, None)
                     if value is None:
                         value = importlib.import_module(f"{target}.{alias.name}")
+                    elif not isinstance(value, types.ModuleType):
+                        origins[alias.asname or alias.name] = (parent, alias.name)
                     names[alias.asname or alias.name] = value
             elif isinstance(node, ast.Import):
                 for alias in node.names:
@@ -66,7 +76,7 @@ def _local_namespace(tree: ast.AST, module: types.ModuleType) -> dict[str, Any]:
                     )
         except ImportError:
             continue
-    return names
+    return names, origins
 
 
 def _module_constant_source(module: types.ModuleType, name: str) -> str | None:
@@ -110,11 +120,22 @@ def _imported_constant(module: types.ModuleType, name: str) -> tuple[types.Modul
     return None
 
 
-def _dependencies(tree: ast.AST, namespace: dict[str, Any], module: types.ModuleType):
-    """Yield the project functions, classes and ``(module, name)`` constants ``tree`` uses."""
+def _dependencies(
+    tree: ast.AST,
+    namespace: dict[str, Any],
+    module: types.ModuleType,
+    origins: dict[str, tuple[types.ModuleType, str]] | None = None,
+):
+    """Yield the project functions, classes and ``(module, name)`` constants ``tree`` uses.
+
+    ``origins`` maps names imported inside the code to their defining module and
+    original name (see :func:`_local_namespace`).
+    """
+    origins = origins or {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Name):
-            name, owner, value = node.id, module, namespace.get(node.id)
+            value = namespace.get(node.id)
+            owner, name = origins.get(node.id, (module, node.id))
         elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             base = namespace.get(node.value.id)
             if not isinstance(base, types.ModuleType):
@@ -172,8 +193,9 @@ def code_digest(objects: Iterable[Any], *, length: int = 64) -> str:
             continue
         parts[key] = _normalized(source)
         tree = ast.parse(textwrap.dedent(source))
-        namespace = {**vars(module), **_local_namespace(tree, module)}
-        stack.extend(_dependencies(tree, namespace, module))
+        local_names, local_origins = _local_namespace(tree, module)
+        namespace = {**vars(module), **local_names}
+        stack.extend(_dependencies(tree, namespace, module, local_origins))
     payload = "\n".join(f"{key}\n{parts[key]}" for key in sorted(parts))
     return hashlib.sha256(payload.encode()).hexdigest()[:length]
 

@@ -254,6 +254,22 @@ def test_blue2red_acc_cmap_has_one_color_per_interval_and_symmetric_white():
     assert b - r > 20
 
 
+def test_blue2red_acc_cmap_colors_an_interval_centred_on_the_cutoff():
+    import numpy as np
+    from matplotlib.colors import to_hex
+
+    from esp_lab.utils.colormap_utils import blue2red_acc_cmap
+
+    # The 0.4-0.6 interval is centred on the cutoff: warm, not the white zero band.
+    levels = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+    cmap = blue2red_acc_cmap(levels, 0.5)
+    colors = [to_hex(cmap(i)) for i in range(cmap.N)]
+    assert colors[0] == "#ffffff"
+    assert "#ffffff" not in colors[1:]
+    r, g, b = (int(colors[2][i:i + 2], 16) for i in (1, 3, 5))
+    assert r > b + 40
+
+
 def test_blue2red_cmap_is_discrete_with_symmetric_white():
     import numpy as np
     from matplotlib.colors import BoundaryNorm, to_hex

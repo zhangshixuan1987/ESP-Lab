@@ -621,16 +621,24 @@ def test_digest_follows_what_constants_are_built_from(digest_of, change):
     assert digest_of(DERIVED) != digest_of(DERIVED.replace(*change))
 
 
-def test_digest_follows_constants_imported_from_another_module(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "mod_source",
+    [
+        # imported at module level
+        "from codeid_imports.consts import SCALE as FACTOR\n\n"
+        "def compute(x):\n    return x * FACTOR\n",
+        # imported inside the function (a deferred import)
+        "def compute(x):\n    from codeid_imports.consts import SCALE as FACTOR\n    return x * FACTOR\n",
+    ],
+    ids=["top_level", "local"],
+)
+def test_digest_follows_constants_imported_from_another_module(tmp_path, monkeypatch, mod_source):
     from esp_lab.utils import code_identity
 
     package = tmp_path / "codeid_imports"
     package.mkdir()
     (package / "__init__.py").write_text("")
-    (package / "mod.py").write_text(
-        "from codeid_imports.consts import SCALE as FACTOR\n\n"
-        "def compute(x):\n    return x * FACTOR\n"
-    )
+    (package / "mod.py").write_text(mod_source)
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(code_identity, "PROJECT_PACKAGES", ("esp_lab", "workflows", "codeid_imports"))
     # Rewrites within one second must not be served from bytecode or source caches.

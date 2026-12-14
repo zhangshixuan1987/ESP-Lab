@@ -33,8 +33,8 @@ def blue2red_acc_cmap(levs, cutoff):
 
     Intervals whose midpoint lies within one interval of zero are white
     (symmetric about zero); negative intervals are blues that darken away from
-    zero; positive intervals are greys up to ``cutoff`` and yellow-to-red above
-    it. Use with ``BoundaryNorm(levs, ncolors=cmap.N)`` so each color fills its
+    zero; positive intervals are greys below ``cutoff`` and yellow-to-red from
+    it up (an interval centred on ``cutoff`` is warm). Use with ``BoundaryNorm(levs, ncolors=cmap.N)`` so each color fills its
     whole colorbar interval.
 
     levs = ACC interval boundaries (e.g. -1.0 to 1.0 every 0.1)
@@ -46,7 +46,7 @@ def blue2red_acc_cmap(levs, cutoff):
     white = np.abs(mids) < 2.0 * half_width - 1e-9
     negative = (mids < 0) & ~white
     grey = (mids > 0) & ~white & (mids < cutoff)
-    warm = (mids > 0) & ~white & (mids > cutoff)
+    warm = (mids > 0) & ~white & (mids >= cutoff)
 
     colors = np.ones((mids.size, 4))
     # Darkest at the most negative interval; the lightest blue stays visible.
