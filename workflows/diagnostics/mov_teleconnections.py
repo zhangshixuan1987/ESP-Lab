@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import warnings
 from pathlib import Path
@@ -20,13 +19,15 @@ from workflows.diagnostics.sst_teleconnections import (
     E3SM_CASES,
     MEMBER_DIMS,
     assemble_teleconnection_dataset,
+    canonical_systems,
+    ensure_system_results,
+    stale_systems,
     corr_and_p,
     minimum_years_for_variable,
     register_e3sm_cases,
     downstream_regrid_method,
     downstream_target_grid,
     ensemble_mean,
-    file_signature,
     lat_name,
     lead_anomaly,
     lead_signature,
@@ -35,7 +36,6 @@ from workflows.diagnostics.sst_teleconnections import (
     monthly_anomaly,
     open_dataset_readonly,
     observed_at_valid_time,
-    observed_telec_path,
     output_grid_token,
     parse_init_years,
     resolve_downstream_paths,
@@ -46,7 +46,6 @@ from workflows.diagnostics.sst_teleconnections import (
     time_year_month,
     weighted_spatial_metrics,
 )
-from esp_lab.utils.netcdf_utils import atomic_to_netcdf
 from esp_lab.utils.filename_utils import source_init_prefix
 
 MOV_MODES: dict[str, dict[str, str]] = {
@@ -168,7 +167,7 @@ def build_mov_teleconnection_inventory(config: Mapping[str, Any]) -> pd.DataFram
     raw_vars = config["selection"].get("downstream_variable") or config["selection"].get("downstream_variables", [])
     downstream_vars = [raw_vars] if isinstance(raw_vars, str) else list(raw_vars)
 
-    for system in config["selection"]["systems"]:
+    for system in canonical_systems(config["selection"]["systems"]):
         for init_month in config["selection"]["init_months"]:
             idx_fcst, idx_obs = upstream_mov_paths(
                 system, init_month, mode, diag_root=diag_root, manifest=manifest
@@ -456,19 +455,7 @@ def compute_system_mov_teleconnection(
     return result
 
 
-def compute_mov_provenance_fingerprint(
-    config: Mapping[str, Any], source_paths: Sequence[Path | str]
-) -> str:
-    """Generate a SHA-256 fingerprint hash for MOV teleconnection configuration and inputs."""
-    provenance = {
-        "schema": "mov_teleconnection_metrics_v1",
-        "selection": config["selection"],
-        "analysis": config["analysis"],
-        "sources": file_signature(source_paths),
-    }
-    return hashlib.sha256(
-        json.dumps(provenance, sort_keys=True, default=str).encode()
-    ).hexdigest()[:16]
+MOV_TELECONNECTION_SCHEMA = "mov_teleconnection_metrics_v2"
 
 
 def mov_teleconnection_cache_path(config: Mapping[str, Any]) -> Path:
@@ -485,27 +472,12 @@ def mov_teleconnection_cache_path(config: Mapping[str, Any]) -> Path:
     )
 
 
-def _open_compatible_mov_cache(path: Path, fingerprint: str) -> xr.Dataset | None:
-    """Open *path* only when its schema and provenance match this request."""
-    if not path.is_file():
-        return None
-
-    dataset = xr.open_dataset(path)
-    if (
-        dataset.attrs.get("schema") == "mov_teleconnection_metrics_v1"
-        and dataset.attrs.get("fingerprint") == fingerprint
-    ):
-        return dataset
-
-    dataset.close()
-    return None
-
-
 def ensure_mov_teleconnection_dataset(
     config: Mapping[str, Any],
     inventory: pd.DataFrame | None = None,
 ) -> tuple[xr.Dataset, Path, str]:
-    """Load or compute cached MOV teleconnection metrics across all configured products."""
+    """Load or compute MOV teleconnection metrics, one saved result per system."""
+    register_e3sm_cases(config)
     if inventory is None:
         inventory = build_mov_teleconnection_inventory(config)
 
@@ -516,121 +488,44 @@ def ensure_mov_teleconnection_dataset(
             + missing.to_string(index=False)
         )
 
-    all_source_paths: list[str] = []
-    for row in inventory.itertuples():
-        if getattr(row, "status", "") == "ready":
-            all_source_paths.extend([
-                row.index_forecast,
-                row.index_observed,
-                row.field_forecast,
-                row.field_observed,
-            ])
-
-    fingerprint = compute_mov_provenance_fingerprint(config, all_source_paths)
     mode = config["selection"]["upstream_mode"].upper().strip()
-    out_file = mov_teleconnection_cache_path(config)
-    output_dir = out_file.parent
-    cache_mode = config["cache"].get("mode", "auto")
+    combined_path = mov_teleconnection_cache_path(config)
     diag_root = Path(config["paths"].get("diag_root", DEFAULT_DIAG_ROOT))
-    filename = out_file.name
+    manifest_holder: dict[str, Any] = {}
 
-    # 1. Primary path: load single-system files from <Experiment>/leadtime_telec/
-    # and assemble into multi-system dataset in memory.
-    systems = (
-        [str(s) for s in inventory["system"].unique()]
-        if inventory is not None and not inventory.empty and "system" in inventory.columns
-        else [str(s) for s in config.get("selection", {}).get("systems", [])]
-    )
-    if systems and cache_mode != "rebuild":
-        sys_files = [system_telec_path(diag_root, s, filename) for s in systems]
-        if all(p.is_file() for p in sys_files):
-            slices = []
-            valid = True
-            for p in sys_files:
-                ds_slice = _open_compatible_mov_cache(p, fingerprint)
-                if ds_slice is None:
-                    valid = False
-                    break
-                slices.append(ds_slice)
-            if valid and slices:
-                metrics_ds = assemble_teleconnection_dataset(slices) if len(slices) > 1 else slices[0]
-                metrics_ds.attrs.update({
-                    "schema": "mov_teleconnection_metrics_v1",
-                    "fingerprint": fingerprint,
-                    "upstream_mode": mode,
-                })
-                return metrics_ds, sys_files[0], "loaded"
-
-    # 2. Fallback check: direct out_file or legacy candidates
-    if not out_file.is_file():
-        candidates = [
-            diag_root / "multimodel" / "leadtime_telec" / filename,
-            diag_root / "teleconnections" / filename,
-        ]
-        for cand in candidates:
-            if cand.is_file():
-                out_file = cand
-                break
-
-    if cache_mode != "rebuild":
-        metrics_ds = _open_compatible_mov_cache(out_file, fingerprint)
-        if metrics_ds is not None:
-            return metrics_ds, out_file, "loaded"
-
-    if cache_mode == "require":
-        reason = "incompatible" if out_file.is_file() else "unavailable"
-        raise FileNotFoundError(
-            f"Required teleconnection cache is {reason}: {out_file}"
-        )
-
-    manifest, _ = load_modes_manifest(Path(config["paths"].get("diag_root", DEFAULT_DIAG_ROOT)))
-    parts: list[xr.Dataset] = []
-    for row in inventory.itertuples():
-        if getattr(row, "status", "") != "ready":
-            continue
+    def compute_row(row: Any) -> xr.Dataset:
+        if "manifest" not in manifest_holder:
+            manifest_holder["manifest"] = load_modes_manifest(diag_root)[0]
         print(f"Computing {row.system} init={row.init_month:02d} {mode} -> {row.variable}")
-        part = compute_system_mov_teleconnection(
-            row.system, row.init_month, row.variable, config, manifest=manifest
-        )
-        parts.append(part)
-
-    if not parts:
-        raise RuntimeError("No MOV teleconnection datasets were computed from inventory.")
-
-    metrics_ds = assemble_teleconnection_dataset(parts)
-    metrics_ds.attrs.update({
-        "schema": "mov_teleconnection_metrics_v1",
-        "fingerprint": fingerprint,
-        "upstream_mode": mode,
-        "configuration_json": json.dumps(config, sort_keys=True, default=str),
-        "source_inventory_json": json.dumps(file_signature(all_source_paths), sort_keys=True),
-        "forecast_definition": "correlation across initialization years using ensemble-mean MOV index and ensemble-mean downstream field",
-        "observed_definition": "correlation across matching target dates using observed MOV index and observed downstream anomaly",
-        "season_definition": "centered three-month means inherited from upstream caches",
-        "pvalue_note": "classical Pearson t test; no field-significance or autocorrelation correction",
-    })
-
-    # Save per-system slice to <Experiment>/leadtime_telec/
-    if "system" in metrics_ds:
-        for sys_val in metrics_ds["system"].values:
-            sys_file = system_telec_path(diag_root, str(sys_val), filename)
-            sys_file.parent.mkdir(parents=True, exist_ok=True)
-            atomic_to_netcdf(metrics_ds.sel(system=[sys_val]), sys_file)
-
-    obs_vars = [v for v in metrics_ds.data_vars if "observed" in v or v == "downstream_lead"]
-    if obs_vars:
-        obs_file = observed_telec_path(diag_root, filename)
-        obs_file.parent.mkdir(parents=True, exist_ok=True)
-        atomic_to_netcdf(
-            metrics_ds[obs_vars].isel(system=0).drop_vars("system", errors="ignore"), obs_file
+        return compute_system_mov_teleconnection(
+            row.system, row.init_month, row.variable, config,
+            manifest=manifest_holder["manifest"],
         )
 
-    # Only write to out_file if caller explicitly specified a non-multimodel output_dir (e.g. tests)
-    if "multimodel" not in str(output_dir):
-        output_dir.mkdir(parents=True, exist_ok=True)
-        atomic_to_netcdf(metrics_ds, out_file)
-
-    first_sys_file = (
-        system_telec_path(diag_root, systems[0], filename) if systems else out_file
+    return ensure_system_results(
+        config,
+        inventory,
+        filename=combined_path.name,
+        schema=MOV_TELECONNECTION_SCHEMA,
+        compute_row=compute_row,
+        attrs={
+            "upstream_mode": mode,
+            "forecast_definition": "correlation across initialization years using ensemble-mean MOV index and ensemble-mean downstream field",
+            "observed_definition": "correlation across matching target dates using observed MOV index and observed downstream anomaly",
+            "season_definition": "centered three-month means inherited from upstream caches",
+            "pvalue_note": "classical Pearson t test; no field-significance or autocorrelation correction",
+        },
+        combined_path=combined_path,
     )
-    return metrics_ds, first_sys_file, "computed"
+
+
+def stale_mov_teleconnection_systems(
+    config: Mapping[str, Any], inventory: pd.DataFrame
+) -> list[str]:
+    """Systems ``ensure_mov_teleconnection_dataset`` would compute rather than load."""
+    register_e3sm_cases(config)
+    return stale_systems(
+        config, inventory,
+        filename=mov_teleconnection_cache_path(config).name,
+        schema=MOV_TELECONNECTION_SCHEMA,
+    )

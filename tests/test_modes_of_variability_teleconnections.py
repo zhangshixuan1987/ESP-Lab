@@ -1,6 +1,5 @@
 """Tests for reusable modes-of-variability teleconnection products."""
 
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -122,17 +121,17 @@ def test_upstream_mov_paths_with_manifest(tmp_path):
     assert obs == manifest_obs
 
 
-def test_mov_provenance_fingerprint():
+def test_mov_system_fingerprint_is_stable_and_schema_specific():
+    from workflows.diagnostics import sst_teleconnections as telecon
+
     config = {
-        "selection": {"upstream_mode": "NAM", "systems": ["E3SM-FOSIRL"]},
+        "selection": {"upstream_mode": "NAM", "systems": ["E3SM-FOSIRL"], "init_months": [5]},
         "analysis": {"detrend": True},
     }
-    with tempfile.NamedTemporaryFile() as tmp:
-        p = Path(tmp.name)
-        fp1 = mov_telecon.compute_mov_provenance_fingerprint(config, [p])
-        fp2 = mov_telecon.compute_mov_provenance_fingerprint(config, [p])
-        assert fp1 == fp2
-        assert len(fp1) == 16
+    schema = mov_telecon.MOV_TELECONNECTION_SCHEMA
+    first = telecon.system_fingerprint(config, None, "E3SM-FOSIRL", schema=schema)
+    assert first == telecon.system_fingerprint(config, None, "E3SM-FOSIRL", schema=schema)
+    assert first != telecon.system_fingerprint(config, None, "E3SM-FOSIRL")
 
 
 def test_mov_cache_path_is_descriptive_and_stable(tmp_path):
@@ -153,19 +152,6 @@ def test_mov_cache_path_is_descriptive_and_stable(tmp_path):
     assert mov_telecon.mov_teleconnection_cache_path(config) == (
         tmp_path / "teleconnection_NPO_H2OSOI_verify1981_2011_5x5deg.nc"
     )
-
-
-def test_open_mov_cache_requires_matching_schema_and_fingerprint(tmp_path):
-    cache = tmp_path / "teleconnection_NPO_H2OSOI_verify1981_2011.nc"
-    xr.Dataset({"value": ("x", [1.0])}, attrs={
-        "schema": "mov_teleconnection_metrics_v1",
-        "fingerprint": "current",
-    }).to_netcdf(cache)
-
-    loaded = mov_telecon._open_compatible_mov_cache(cache, "current")
-    assert loaded is not None
-    loaded.close()
-    assert mov_telecon._open_compatible_mov_cache(cache, "stale") is None
 
 
 def test_build_inventory_reports_missing_upstream_index(tmp_path):

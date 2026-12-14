@@ -444,13 +444,12 @@ def test_eli_notebooks_use_explicit_bounded_dask_settings():
         assert "close_notebook_resources(globals())" in source
 
 
-def test_teleconnection_notebook_skips_cluster_for_exact_cache_hit():
+def test_teleconnection_notebook_skips_cluster_when_saved_results_are_current():
     source = _source("4c_eli_telecon.ipynb")
 
-    assert "telecon.teleconnection_cache_path(CONFIG, inventory)" in source
+    assert "telecon.stale_teleconnection_systems(CONFIG, inventory)" in source
     assert 'CONFIG["cache"]["mode"] != "require"' in source
-    assert 'CONFIG["cache"]["mode"] == "rebuild"' in source
-    assert "not expected_cache.is_file()" in source
+    assert "bool(systems_to_compute)" in source
     assert "if needs_distributed_compute else (None, None)" in source
     assert "metrics_ds.load()" in source
     assert source.index("metrics_ds.load()") < source.index(

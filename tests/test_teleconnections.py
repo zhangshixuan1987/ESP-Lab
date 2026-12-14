@@ -1,7 +1,6 @@
 """Unit tests for SST teleconnections diagnostics workflow."""
 
 import json
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -456,17 +455,60 @@ def test_weighted_spatial_metrics():
     assert np.isclose(float(metrics["significant_overlap_area_fraction"]), 1.0)
 
 
-def test_provenance_fingerprint():
+def test_system_fingerprint_ignores_other_systems_and_tracks_own_inputs(tmp_path):
+    source = tmp_path / "field_fc.nc"
+    source.write_text("v1")
+    inventory = pd.DataFrame([
+        {"system": "E3SM-FOSIRL", "status": "ready", "field_forecast": str(source)},
+    ])
     config = {
-        "selection": {"upstream_index": "Nino3.4", "systems": ["E3SM-FOSIRL"]},
+        "selection": {"upstream_index": "Nino3.4", "systems": ["E3SM-FOSIRL"], "init_months": [5]},
         "analysis": {"detrend": True},
     }
-    with tempfile.NamedTemporaryFile() as tmp:
-        p = Path(tmp.name)
-        fp1 = telecon.compute_provenance_fingerprint(config, [p])
-        fp2 = telecon.compute_provenance_fingerprint(config, [p])
-        assert fp1 == fp2
-        assert len(fp1) == 16
+    first = telecon.system_fingerprint(config, inventory, "E3SM-FOSIRL")
+    assert first == telecon.system_fingerprint(config, inventory, "E3SM-FOSIRL")
+    assert len(first) == 16
+
+    config["selection"]["systems"] = ["E3SM-FOSIRL", "E3SM-Reanalysis"]
+    assert telecon.system_fingerprint(config, inventory, "E3SM-FOSIRL") == first
+
+    source.write_text("changed input")
+    assert telecon.system_fingerprint(config, inventory, "E3SM-FOSIRL") != first
+
+
+def test_bruteforce_names_resolve_to_reanalysis():
+    assert telecon.canonical_system("BruteForce") == "E3SM-Reanalysis"
+    assert telecon.canonical_system("E3SM-BruteForce") == "E3SM-Reanalysis"
+    assert telecon.canonical_systems(
+        ["E3SM-Reanalysis", "E3SM-BruteForce", "E3SM-FOSIRL"]
+    ) == ["E3SM-Reanalysis", "E3SM-FOSIRL"]
+    assert "E3SM-BruteForce" not in telecon.E3SM_CASES
+
+
+def test_prepared_candidates_match_start_month_token_not_year_digits(tmp_path):
+    root = tmp_path / "JRA55_FOSIRL" / "leadtime_acc" / "prepared_skill" / "atm" / "TREFHT"
+    root.mkdir(parents=True)
+    may = root / "JRA55_FOSIRL_init05_TREFHT_seasonal_anomaly_y1980-2011_ny32.nc"
+    nov = root / "JRA55_FOSIRL_init11_TREFHT_seasonal_anomaly_y1980-2011_ny32.nc"
+    for path in (may, nov):
+        path.write_text("x")
+
+    model, _ = telecon.atmospheric_candidates("E3SM-FOSIRL", 11, "TREFHT", diag_root=tmp_path)
+    assert model == [nov]
+    model, _ = telecon.atmospheric_candidates("E3SM-FOSIRL", 5, "TREFHT", diag_root=tmp_path)
+    assert model == [may]
+
+
+def test_select_cache_rejects_files_missing_an_expected_attribute(tmp_path):
+    path = tmp_path / "JRA55_FOSIRL_init05_TREFHT_seasonal_anomaly.nc"
+    xr.Dataset(
+        {"anomaly": ("x", [1.0]), "time": ("x", [0.0])}, attrs={"variable": "TREFHT"}
+    ).to_netcdf(path)
+    with pytest.raises(FileNotFoundError, match="metadata attribute mismatch"):
+        telecon.select_cache(
+            [path], required_vars=("anomaly",),
+            expected_attrs={"variable": "TREFHT", "initialization_month": 5},
+        )
 
 
 def test_teleconnection_cache_path_matches_provenance(tmp_path):
@@ -544,7 +586,7 @@ def test_standardize_spatial_grid_and_assemble():
 
 
 def _write_system_slices(tmp_path, *, analysis=None):
-    """Write per-system teleconnection caches stamped for *analysis* settings."""
+    """Write per-system teleconnection caches stamped with their own fingerprints."""
     diag_root = tmp_path / "s2d_diag"
     filename = "teleconnection_Nino34_TREFHT_verify1981_2011_1x1deg.nc"
     systems = ["E3SM-FOSIRL", "E3SM-Reanalysis"]
@@ -566,9 +608,8 @@ def _write_system_slices(tmp_path, *, analysis=None):
         {"system": "E3SM-FOSIRL", "init_month": 5, "variable": "TREFHT", "status": "ready"},
         {"system": "E3SM-Reanalysis", "init_month": 5, "variable": "TREFHT", "status": "ready"},
     ])
-    fingerprint = telecon._teleconnection_cache_details(config, inv)[1]
-
     for sys_name, dir_name in zip(systems, dirs):
+        fingerprint = telecon.system_fingerprint(config, inv, sys_name)
         sys_dir = diag_root / dir_name / "leadtime_telec"
         sys_dir.mkdir(parents=True, exist_ok=True)
         ds = xr.Dataset(
@@ -587,7 +628,7 @@ def _write_system_slices(tmp_path, *, analysis=None):
                 )
             },
             attrs={
-                "schema": "teleconnection_metrics_v1",
+                "schema": telecon.TELECONNECTION_SCHEMA,
                 "upstream_index": "Nino3.4",
                 "fingerprint": fingerprint,
             },
@@ -611,6 +652,64 @@ class _Recompute(Exception):
     pass
 
 
+def _fake_system_result(system, init_month, variable, config, **kwargs):
+    return xr.Dataset(
+        {
+            "model_correlation": xr.DataArray(
+                np.full((1, 1, 1, 1, 10, 20), 2.0),
+                dims=("init_month", "system", "variable", "L", "lat", "lon"),
+                coords={
+                    "init_month": [init_month], "system": [system], "variable": [variable],
+                    "L": [3], "lat": np.linspace(-90, 90, 10), "lon": np.linspace(0, 360, 20),
+                },
+            )
+        }
+    )
+
+
+def test_adding_a_system_computes_only_that_system(tmp_path, monkeypatch):
+    config, inv, diag_root, filename = _write_system_slices(tmp_path)
+    config["selection"]["systems"].append("E3SM-4DEnVarOcn")
+    inv = pd.concat([inv, pd.DataFrame([
+        {"system": "E3SM-4DEnVarOcn", "init_month": 5, "variable": "TREFHT", "status": "ready"},
+    ])], ignore_index=True)
+    computed = []
+
+    def fake_compute(system, *args, **kwargs):
+        computed.append(system)
+        return _fake_system_result(system, *args, **kwargs)
+
+    monkeypatch.setattr(telecon, "compute_system_teleconnection", fake_compute)
+    assert telecon.stale_teleconnection_systems(config, inv) == ["E3SM-4DEnVarOcn"]
+    metrics_ds, _, status = telecon.ensure_teleconnection_dataset(config, inventory=inv)
+
+    assert computed == ["E3SM-4DEnVarOcn"]
+    assert status == "updated"
+    assert set(metrics_ds.system.values) == {"E3SM-FOSIRL", "E3SM-Reanalysis", "E3SM-4DEnVarOcn"}
+    saved = diag_root / "4DEnVarOcn" / "leadtime_telec" / f"4DEnVarOcn_{filename}"
+    assert saved.is_file()
+    assert telecon.stale_teleconnection_systems(config, inv) == []
+    assert not (diag_root / "observations" / "leadtime_telec").exists()
+
+
+def test_changed_input_recomputes_only_its_system(tmp_path, monkeypatch):
+    config, inv, _, _ = _write_system_slices(tmp_path)
+    source = tmp_path / "reanalysis_field.nc"
+    source.write_text("new input")
+    inv.loc[inv["system"] == "E3SM-Reanalysis", "field_forecast"] = str(source)
+
+    computed = []
+
+    def fake_compute(system, *args, **kwargs):
+        computed.append(system)
+        return _fake_system_result(system, *args, **kwargs)
+
+    monkeypatch.setattr(telecon, "compute_system_teleconnection", fake_compute)
+    _, _, status = telecon.ensure_teleconnection_dataset(config, inventory=inv)
+    assert computed == ["E3SM-Reanalysis"]
+    assert status == "updated"
+
+
 def test_ensure_teleconnection_dataset_recomputes_after_settings_change(tmp_path, monkeypatch):
     config, inv, _, _ = _write_system_slices(tmp_path, analysis={"alpha": 0.1})
     config["analysis"]["detrend"] = True
@@ -630,6 +729,17 @@ def test_ensure_teleconnection_dataset_require_mode_rejects_stale_cache(tmp_path
 
     with pytest.raises(FileNotFoundError, match="different settings"):
         telecon.ensure_teleconnection_dataset(config, inventory=inv)
+
+
+def test_saved_result_without_fingerprint_is_not_reused(tmp_path):
+    config, inv, diag_root, filename = _write_system_slices(tmp_path)
+    path = diag_root / "Reanalysis" / "leadtime_telec" / f"Reanalysis_{filename}"
+    with xr.open_dataset(path) as ds:
+        stripped = ds.load()
+    del stripped.attrs["fingerprint"]
+    stripped.to_netcdf(path)
+
+    assert telecon.stale_teleconnection_systems(config, inv) == ["E3SM-Reanalysis"]
 
 
 def test_system_init_years_follow_case_coverage_and_overrides():
@@ -681,12 +791,12 @@ def test_fingerprint_tracks_case_table_start_years_only_when_sparse(monkeypatch)
 
     def fingerprint(init_months, feb_years=None):
         cases = {"E3SM-Reanalysis": {"init_years_by_month": {2: feb_years, 5: None}}} if feb_years else {}
-        return telecon.compute_provenance_fingerprint({
+        return telecon.system_fingerprint({
             "inputs": {"initialization_years": (1980, 2018)}, "analysis": {}, "e3sm_cases": cases,
             "selection": {"systems": ["E3SM-Reanalysis"], "init_months": init_months},
-        }, [])
+        }, None, "E3SM-Reanalysis")
 
-    # A full-coverage case table leaves existing May fingerprints unchanged.
+    # May coverage is the same with or without the Feb entry in the case table.
     assert fingerprint([5]) == fingerprint([5], feb_years=[1980, 1985])
     assert fingerprint([2, 5], feb_years=[1980, 1985]) != fingerprint([2, 5], feb_years=[1980, 1987])
 

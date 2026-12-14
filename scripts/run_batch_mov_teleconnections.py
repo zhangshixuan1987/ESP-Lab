@@ -521,37 +521,43 @@ def _pair_config(mode: str, var: str, args: argparse.Namespace) -> dict[str, Any
     }
 
 
+def _pair_results_current(mode: str, var: str, args: argparse.Namespace) -> bool:
+    """True when every system's saved result for the pair matches the current settings."""
+    if args.force:
+        return False
+    config = _pair_config(mode, var, args)
+    try:
+        inventory = mov_telecon.build_mov_teleconnection_inventory(config)
+    except Exception as exc:  # noqa: BLE001 - an unreadable inventory means rerun
+        print(f"[{mode} - {var}] Could not check saved results: {exc}")
+        return False
+    if (inventory["status"] == "missing").any():
+        return False
+    return not mov_telecon.stale_mov_teleconnection_systems(config, inventory)
+
+
 def process_pair(mode: str, var: str, args: argparse.Namespace) -> bool:
     figure_dir = Path(args.figure_dir)
 
-    nc_file = mov_telecon.mov_teleconnection_cache_path(_pair_config(mode, var, args))
     fig1 = figure_dir / f"teleconnection_{mode}_{var}_correlation_reference_comparison.png"
     fig2 = figure_dir / f"teleconnection_{mode}_{var}_summary.png"
     fig3 = figure_dir / f"teleconnection_{mode}_{var}_taylor_diagram.png"
 
-    all_exist = nc_file.exists() and fig1.exists() and fig2.exists() and fig3.exists()
-    if all_exist and not args.force:
-        print(f"[{mode} - {var}] All products exist. Skipping.")
-        return True
-
-    print(f"\n{'='*70}\nProcessing [{mode} - {var}] (nc: {nc_file.exists()}, fig1: {fig1.exists()}, fig2: {fig2.exists()}, fig3: {fig3.exists()})\n{'='*70}")
+    print(f"\n{'='*70}\nProcessing [{mode} - {var}] (fig1: {fig1.exists()}, fig2: {fig2.exists()}, fig3: {fig3.exists()})\n{'='*70}")
     t0 = time.time()
 
     config = _pair_config(mode, var, args)
 
     try:
-        # Step 1: Ensure NetCDF dataset exists or compute it
-        if nc_file.exists() and not args.force:
-            print(f"Loading existing dataset: {nc_file}")
-            metrics_ds = xr.open_dataset(nc_file)
-        else:
-            print(f"Computing teleconnection dataset...")
-            inventory = mov_telecon.ensure_upstream_products(config)
-            metrics_ds, out_path, status = mov_telecon.ensure_mov_teleconnection_dataset(config, inventory=inventory)
-            print(f"Dataset ready ({status}): {out_path}")
+        # Step 1: load each system's saved result when its fingerprint matches,
+        # otherwise compute it; figures are redrawn whenever a result changed.
+        inventory = mov_telecon.ensure_upstream_products(config)
+        metrics_ds, out_path, status = mov_telecon.ensure_mov_teleconnection_dataset(config, inventory=inventory)
+        print(f"Dataset ready ({status}): {out_path}")
+        redraw = args.force or status != "loaded"
 
         # Step 2: Render missing figures
-        if not fig1.exists() or args.force:
+        if not fig1.exists() or redraw:
             print(f"Rendering Figure 1 (Correlation Reference Comparison)...")
             t_fig = time.time()
             plot_correlation_maps(metrics_ds, config, mode, var, fig1)
@@ -559,7 +565,7 @@ def process_pair(mode: str, var: str, args: argparse.Namespace) -> bool:
         else:
             print(f"Figure 1 already exists: {fig1}")
 
-        if not fig2.exists() or args.force:
+        if not fig2.exists() or redraw:
             print(f"Rendering Figure 2 (Fidelity Summary)...")
             t_fig = time.time()
             plot_fidelity_summary(metrics_ds, config, mode, var, fig2)
@@ -567,7 +573,7 @@ def process_pair(mode: str, var: str, args: argparse.Namespace) -> bool:
         else:
             print(f"Figure 2 already exists: {fig2}")
 
-        if not fig3.exists() or args.force:
+        if not fig3.exists() or redraw:
             print(f"Rendering Figure 3 (Taylor Diagram Synthesis)...")
             t_fig = time.time()
             plot_taylor_diagram(metrics_ds, config, mode, var, fig3)
@@ -657,13 +663,15 @@ def main() -> None:
     skipped_count = 0
 
     for idx, (mode, var) in enumerate(pairs, start=1):
-        nc_file = mov_telecon.mov_teleconnection_cache_path(_pair_config(mode, var, args))
         fig1 = Path(args.figure_dir) / f"teleconnection_{mode}_{var}_correlation_reference_comparison.png"
         fig2 = Path(args.figure_dir) / f"teleconnection_{mode}_{var}_summary.png"
         fig3 = Path(args.figure_dir) / f"teleconnection_{mode}_{var}_taylor_diagram.png"
         
-        is_done = nc_file.exists() and fig1.exists() and fig2.exists() and fig3.exists()
-        if is_done and not args.force:
+        is_done = (
+            fig1.exists() and fig2.exists() and fig3.exists()
+            and _pair_results_current(mode, var, args)
+        )
+        if is_done:
             skipped_count += 1
             print(f"[{idx}/{total_pairs}] Mode: {mode:<4} Var: {var:<7} -> ALREADY COMPLETED (Skipping)")
             continue

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import warnings
 from pathlib import Path
@@ -13,6 +12,8 @@ import pandas as pd
 import xarray as xr
 from scipy import stats as scipy_stats
 
+from esp_lab import cache
+from esp_lab.cache import file_signature
 from esp_lab.leadtime_prepared_cache import grid_token
 from esp_lab import env_paths
 from esp_lab.utils.netcdf_utils import atomic_to_netcdf
@@ -31,21 +32,37 @@ SYSTEM_DIR_MAP: dict[str, str] = {
     "E3SM-4DEnVarLnd": "4DEnVarLnd",
     "E3SM-FOSIRL": "JRA55_FOSIRL",
     "E3SM-Reanalysis": "Reanalysis",
-    "BruteForce": "Reanalysis",
-    "E3SM-BruteForce": "Reanalysis",
     "CESM-SMYLE": "CESM-SMYLE",
 }
+
+# Other names for a configured system. The BruteForce cases are the
+# E3SM-Reanalysis system, so both names resolve to it before any work and
+# can never write two results into one folder.
+SYSTEM_ALIASES: dict[str, str] = {
+    "BruteForce": "E3SM-Reanalysis",
+    "E3SM-BruteForce": "E3SM-Reanalysis",
+}
+
+
+def canonical_system(system: str) -> str:
+    """Return the configured name for ``system``, resolving aliases."""
+    return SYSTEM_ALIASES.get(str(system), str(system))
+
+
+def canonical_systems(systems: Sequence[str]) -> list[str]:
+    """Resolve aliases and drop repeats, keeping the first order seen."""
+    resolved: list[str] = []
+    for system in systems:
+        name = canonical_system(system)
+        if name not in resolved:
+            resolved.append(name)
+    return resolved
 
 
 def system_telec_path(diag_root: Path, system: str, filename: str) -> Path:
     """Return one system's teleconnection slice, prefixed with its folder name."""
     dir_name = SYSTEM_DIR_MAP.get(system, system)
     return Path(diag_root) / dir_name / "leadtime_telec" / f"{dir_name}_{filename}"
-
-
-def observed_telec_path(diag_root: Path, filename: str) -> Path:
-    """Return the observed teleconnection slice under ``observations/leadtime_telec``."""
-    return Path(diag_root) / "observations" / "leadtime_telec" / f"observations_{filename}"
 
 
 MEMBER_DIMS = ("M", "member", "ensemble")
@@ -97,15 +114,6 @@ E3SM_CASES: dict[str, dict[str, Any]] = {
         # May starts exist only for 1980-1989.
         "init_years_by_month": {5: range(1980, 1990)},
     },
-    "E3SM-BruteForce": {
-        "case_prefix": "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_BruteForce",
-        "cache_tag": "Reanalysis",
-        "display_name": "E3SMv3-Reanalysis",
-        "source_revision": "post_process_v1",
-        "color": "tab:blue",
-        "supports_land": True,
-        "init_years_by_month": _REANALYSIS_COVERAGE,
-    },
 }
 
 
@@ -116,6 +124,7 @@ def register_e3sm_cases(config: Mapping[str, Any]) -> None:
     unspecified keys (e.g. ``color``, ``supports_land``) keep their defaults.
     """
     for system, spec in (config.get("e3sm_cases") or {}).items():
+        system = canonical_system(system)
         E3SM_CASES[system] = {**E3SM_CASES.get(system, {}), **spec}
 
 
@@ -138,7 +147,12 @@ def system_init_years(
     register_e3sm_cases(config)
     years = configured_init_years(config)
     selection = config.get("selection") or config.get("teleconnection") or {}
-    override = selection.get("init_years_by_system", {}).get(system)
+    system = canonical_system(system)
+    overrides = {
+        canonical_system(name): value
+        for name, value in (selection.get("init_years_by_system") or {}).items()
+    }
+    override = overrides.get(system)
     coverage = override if override is not None else E3SM_CASES[system].get("init_years_by_month")
     if coverage is None:
         return years
@@ -517,13 +531,8 @@ def weighted_spatial_metrics(
 
 
 def _attrs_match(ds: xr.Dataset, expected: Mapping[str, Any]) -> bool:
-    for key, value in expected.items():
-        actual = ds.attrs.get(key)
-        if actual is None:
-            continue
-        if str(actual) != str(value):
-            return False
-    return True
+    """Every expected attribute must be recorded and equal; missing is a mismatch."""
+    return cache.attrs_match(ds.attrs, expected)
 
 
 def select_cache(
@@ -615,7 +624,10 @@ def atmospheric_candidates(
         diag_root / tag / "prepared_skill" / realm / variable,
         diag_root / tag / "leadtime_acc" / "prepared_skill" / realm / variable,
     ]
-    model = [p for root in roots for p in root.rglob(f"*{init_month:02d}*{variable}*.nc") if root.exists()]
+    # Prepared files are named <source>_init<MM>_<VARIABLE>_...; match the
+    # month as its own token so year digits (e.g. "11" in 1980-2011) never match.
+    pattern = f"*_init{init_month:02d}_{variable}_*.nc"
+    model = [p for root in roots if root.exists() for p in root.rglob(pattern)]
     obs_roots = [
         diag_root / "observations" / "prepared_skill" / realm / variable,
         diag_root / "observations" / "leadtime_acc" / "prepared_skill" / realm / variable,
@@ -630,7 +642,9 @@ def land_candidates(
     """Find candidate files for land prepared forecasts and observations without invalid wildcards."""
     tag = E3SM_CASES[system]["cache_tag"]
     depth = DOWNSTREAM_VARIABLES[variable].get("depth_token", "")
-    pattern = f"*{init_month:02d}*{depth}*.nc" if depth else f"*{init_month:02d}*.nc"
+    # Land files are named <source>_init<MM>_<FIELD>[_<depth>]_seasonal_<grid>.nc.
+    month_token = f"*_init{init_month:02d}_{variable}_"
+    pattern = f"{month_token}*{depth}*.nc" if depth else f"{month_token}*.nc"
     obs_pattern = f"*{depth}*.nc" if depth else "*.nc"
 
     m_root = diag_root / tag / "leadtime_acc" / "prepared_skill" / "lnd" / variable
@@ -805,30 +819,6 @@ def open_dataset_readonly(
             ) from fallback_exc
 
 
-def _open_compatible_telec_cache(
-    path: Path,
-    fingerprint: str,
-    *,
-    chunks: Mapping[str, int] | str | None = None,
-) -> xr.Dataset | None:
-    """Open *path* only when its schema and provenance match this request.
-
-    The file name encodes only index, variable, verification years and grid;
-    the stored fingerprint covers the remaining settings and upstream inputs.
-    """
-    if not path.is_file():
-        return None
-    dataset = open_dataset_readonly(path, chunks=chunks)
-    if (
-        dataset.attrs.get("schema") == "teleconnection_metrics_v1"
-        and dataset.attrs.get("fingerprint") == fingerprint
-    ):
-        return dataset
-    dataset.close()
-    print(f"Teleconnection cache built with different settings or inputs; ignoring {path}")
-    return None
-
-
 def build_teleconnection_inventory(config: Mapping[str, Any]) -> pd.DataFrame:
     """Scan and verify availability of all required upstream products."""
     register_e3sm_cases(config)
@@ -841,7 +831,7 @@ def build_teleconnection_inventory(config: Mapping[str, Any]) -> pd.DataFrame:
     regrid_method = downstream_regrid_method(config)
 
     rows: list[dict[str, Any]] = []
-    for system in selection["systems"]:
+    for system in canonical_systems(selection["systems"]):
         for init_month in selection["init_months"]:
             case_years = system_init_years(config, system, init_month)
             if case_years is None:
@@ -1177,49 +1167,185 @@ def compute_system_teleconnection(
     return result
 
 
-def file_signature(paths: Sequence[Path | str]) -> list[dict[str, Any]]:
-    """Compute file metadata signatures for provenance tracking."""
-    records: list[dict[str, Any]] = []
-    for path in sorted(set(map(Path, paths))):
-        if path.is_file():
-            stat = path.stat()
-            records.append({
-                "path": str(path),
-                "size": int(stat.st_size),
-                "mtime_ns": int(stat.st_mtime_ns),
-            })
-    return records
+TELECONNECTION_SCHEMA = "teleconnection_metrics_v2"
+SOURCE_COLUMNS = ("index_forecast", "index_observed", "field_forecast", "field_observed")
 
 
-def compute_provenance_fingerprint(
-    config: Mapping[str, Any], source_paths: Sequence[Path | str]
+def system_source_paths(inventory: pd.DataFrame | None, system: str) -> list[str]:
+    """Input files read for ``system``'s ready inventory rows."""
+    if inventory is None or inventory.empty or "system" not in inventory.columns:
+        return []
+    rows = inventory[inventory["system"].map(canonical_system) == canonical_system(system)]
+    if "status" in rows.columns:
+        rows = rows[rows["status"] == "ready"]
+    paths: list[str] = []
+    for column in SOURCE_COLUMNS:
+        if column in rows.columns:
+            paths.extend(str(value) for value in rows[column].dropna() if str(value))
+    return paths
+
+
+def system_fingerprint(
+    config: Mapping[str, Any],
+    inventory: pd.DataFrame | None,
+    system: str,
+    *,
+    schema: str = TELECONNECTION_SCHEMA,
 ) -> str:
-    """Generate a SHA-256 fingerprint hash for configuration and input file provenance."""
-    selection = teleconnection_config(config)
-    provenance = {
-        "schema": "teleconnection_metrics_v1",
+    """Fingerprint of one system's saved teleconnection result.
+
+    It covers the shared settings, this system's start years and case
+    identity, and the size and modification time of the files the system
+    reads. The other systems in the request do not enter it, so adding or
+    changing one system leaves the others' saved results valid.
+    """
+    system = canonical_system(system)
+    selection = dict(teleconnection_config(config))
+    selection.pop("systems", None)
+    selection.pop("init_years_by_system", None)  # resolved into init_years below
+    case = E3SM_CASES.get(system, {})
+    payload = {
+        "schema": schema,
+        "system": system,
         "selection": selection,
-        "analysis": config["analysis"],
-        "sources": file_signature(source_paths),
+        "analysis": config.get("analysis", {}),
+        "regrid": config.get("regrid"),
+        "init_years": {
+            int(month): system_init_years(config, system, month)
+            for month in selection.get("init_months", [])
+        } if system in E3SM_CASES else None,
+        "case": {key: case.get(key) for key in ("case_prefix", "cache_tag", "source_revision")},
+        "sources": file_signature(system_source_paths(inventory, system)),
     }
-    # Start years from the case table (e.g. sparse Reanalysis Feb/Aug) are not in
-    # the selection; add them only when not every configured year, so caches of
-    # full-coverage systems keep their fingerprint.
-    every_year = configured_init_years(config)
-    explicit = {}
-    for system in selection.get("systems", []):
-        months = {}
-        for month in selection.get("init_months", []):
-            years = system_init_years(config, system, month)
-            if years is not None and years != every_year:
-                months[int(month)] = years
-        if months:
-            explicit[system] = months
-    if explicit:
-        provenance["initialization_years"] = explicit
-    return hashlib.sha256(
-        json.dumps(provenance, sort_keys=True, default=str).encode()
-    ).hexdigest()[:16]
+    return cache.fingerprint(payload)
+
+
+def result_systems(config: Mapping[str, Any], inventory: pd.DataFrame | None) -> list[str]:
+    """Systems with a saved result: those with at least one non-skipped inventory row."""
+    if inventory is not None and not inventory.empty and "system" in inventory.columns:
+        rows = inventory.query("status != 'skipped'") if "status" in inventory.columns else inventory
+        return canonical_systems([str(s) for s in rows["system"].unique()])
+    return canonical_systems([str(s) for s in teleconnection_config(config).get("systems", [])])
+
+
+def stale_systems(
+    config: Mapping[str, Any],
+    inventory: pd.DataFrame | None,
+    *,
+    filename: str,
+    schema: str,
+) -> list[str]:
+    """Systems whose saved result is missing, outdated or set to be rebuilt."""
+    diag_root = Path(config["paths"].get("diag_root", DEFAULT_DIAG_ROOT))
+    systems = result_systems(config, inventory)
+    if cache.cache_mode(config.get("cache", {}).get("mode", "auto")) == "rebuild":
+        return systems
+    return [
+        system for system in systems
+        if not cache.is_current(
+            system_telec_path(diag_root, system, filename),
+            schema=schema,
+            fingerprint=system_fingerprint(config, inventory, system, schema=schema),
+        )
+    ]
+
+
+def ensure_system_results(
+    config: Mapping[str, Any],
+    inventory: pd.DataFrame,
+    *,
+    filename: str,
+    schema: str,
+    compute_row: Any,
+    attrs: Mapping[str, Any],
+    combined_path: Path | None = None,
+    chunks: Mapping[str, int] | str | None = None,
+    resource_tracker: Any | None = None,
+) -> tuple[xr.Dataset, Path, str]:
+    """Load each system's current saved result and compute only the others.
+
+    Every system keeps its own file, ``<diag_root>/<folder>/leadtime_telec/
+    <folder>_<filename>``, stamped with that system's fingerprint. A file is
+    reused only when its schema and fingerprint match; ``cache.mode`` set to
+    ``rebuild`` recomputes every system, and ``require`` raises instead of
+    computing. ``compute_row`` is called with each ready inventory row of a
+    system to recompute. Returns the combined dataset, the first system's
+    file and ``loaded`` (nothing computed), ``updated`` (some systems
+    computed) or ``computed`` (all systems computed).
+    """
+    diag_root = Path(config["paths"].get("diag_root", DEFAULT_DIAG_ROOT))
+    mode = cache.cache_mode(config.get("cache", {}).get("mode", "auto"))
+    systems = result_systems(config, inventory)
+    if not systems:
+        raise RuntimeError("No system in the inventory has teleconnection inputs.")
+
+    fingerprints = {
+        system: system_fingerprint(config, inventory, system, schema=schema)
+        for system in systems
+    }
+    paths = {system: system_telec_path(diag_root, system, filename) for system in systems}
+    results: dict[str, xr.Dataset] = {}
+    stale: list[str] = []
+    for system in systems:
+        dataset = None
+        if mode != "rebuild":
+            dataset = cache.open_if_current(
+                paths[system], schema=schema, fingerprint=fingerprints[system],
+                chunks=chunks, opener=open_dataset_readonly,
+            )
+        if dataset is None:
+            stale.append(system)
+        else:
+            results[system] = (
+                resource_tracker.track(dataset) if resource_tracker is not None else dataset
+            )
+
+    if stale and mode == "require":
+        for dataset in results.values():
+            dataset.close()
+        listing = "\n  - ".join(str(paths[system]) for system in stale)
+        raise FileNotFoundError(
+            "Required teleconnection results are missing or were built with "
+            f"different settings or inputs:\n  - {listing}"
+        )
+
+    for system in stale:
+        rows = inventory[
+            (inventory["system"].map(canonical_system) == system)
+            & (inventory["status"] == "ready")
+        ]
+        parts = [compute_row(row) for row in rows.itertuples()]
+        if not parts:
+            raise RuntimeError(f"No ready teleconnection inputs for {system}.")
+        result = assemble_teleconnection_dataset(parts).compute()
+        result.attrs = {
+            **dict(attrs),
+            "source_inventory_json": json.dumps(
+                file_signature(system_source_paths(inventory, system)), sort_keys=True
+            ),
+        }
+        cache.write_result(
+            result, paths[system], schema=schema, fingerprint=fingerprints[system]
+        )
+        print(f"Saved {system} teleconnection result: {paths[system]}")
+        results[system] = result
+
+    ordered = [results[system] for system in systems]
+    metrics_ds = assemble_teleconnection_dataset(ordered) if len(ordered) > 1 else ordered[0]
+    metrics_ds.attrs = {
+        **dict(attrs),
+        cache.SCHEMA_ATTR: schema,
+        cache.FINGERPRINT_ATTR: cache.fingerprint(fingerprints),
+        "system_fingerprints_json": json.dumps(fingerprints, sort_keys=True),
+    }
+
+    # A combined copy is written only for an explicit non-production output
+    # folder (tests, batch scripts); production reads the per-system files.
+    if stale and combined_path is not None and "multimodel" not in str(combined_path.parent):
+        atomic_to_netcdf(metrics_ds, combined_path)
+
+    status = "loaded" if not stale else ("computed" if len(stale) == len(systems) else "updated")
+    return metrics_ds, paths[systems[0]], status
 
 
 def standardize_spatial_grid(
@@ -1295,7 +1421,7 @@ def ensure_teleconnection_dataset(
     *,
     resource_tracker: Any | None = None,
 ) -> tuple[xr.Dataset, Path, str]:
-    """Load or compute cached teleconnection metrics across all configured products."""
+    """Load or compute teleconnection metrics, one saved result per system."""
     register_e3sm_cases(config)
     if inventory is None:
         inventory = build_teleconnection_inventory(config)
@@ -1311,138 +1437,45 @@ def ensure_teleconnection_dataset(
             + missing.to_string(index=False)
         )
 
-    out_file, fingerprint, all_source_paths = _teleconnection_cache_details(
-        config, inventory
-    )
     index_name = teleconnection_config(config)["upstream_index"]
-    output_dir = out_file.parent
-    cache_mode = config["cache"].get("mode", "auto")
-    diag_root = Path(config["paths"].get("diag_root", DEFAULT_DIAG_ROOT))
-    filename = out_file.name
-    chunks = config.get("dask", {}).get("chunks")
+    combined_path = teleconnection_cache_path(config, inventory)
 
-    # 1. Primary path: load single-system files from <Experiment>/leadtime_telec/
-    # and assemble into multi-system dataset in memory.
-    systems = (
-        [str(s) for s in inventory.query("status != 'skipped'")["system"].unique()]
-        if inventory is not None and not inventory.empty and "system" in inventory.columns
-        else [str(s) for s in config.get("selection", {}).get("systems", [])]
-    )
-    if systems and cache_mode != "rebuild":
-        sys_files = [system_telec_path(diag_root, s, filename) for s in systems]
-        slices = []
-        for p in sys_files:
-            ds_slice = _open_compatible_telec_cache(p, fingerprint, chunks=chunks)
-            if ds_slice is None:
-                # Every slice carries the fingerprint of the full multi-system
-                # request, so one stale or missing slice means recomputing all.
-                for opened in slices:
-                    opened.close()
-                slices = []
-                break
-            slices.append(ds_slice)
-        if slices:
-            if resource_tracker is not None:
-                slices = [resource_tracker.track(ds_slice) for ds_slice in slices]
-            metrics_ds = assemble_teleconnection_dataset(slices) if len(slices) > 1 else slices[0]
-            metrics_ds.attrs.update({
-                "schema": "teleconnection_metrics_v1",
-                "fingerprint": fingerprint,
-                "upstream_index": index_name,
-            })
-            return metrics_ds, sys_files[0], "loaded"
-
-    # 2. Fallback check: direct out_file or legacy candidates
-    if not out_file.is_file():
-        candidates = [
-            diag_root / "multimodel" / "leadtime_telec" / filename,
-            diag_root / "teleconnections" / filename,
-        ]
-        for cand in candidates:
-            if cand.is_file():
-                out_file = cand
-                break
-
-    if cache_mode != "rebuild":
-        metrics_ds = _open_compatible_telec_cache(out_file, fingerprint, chunks=chunks)
-        if metrics_ds is not None:
-            if resource_tracker is not None:
-                metrics_ds = resource_tracker.track(metrics_ds)
-            return metrics_ds, out_file, "loaded"
-
-    if cache_mode == "require":
-        raise FileNotFoundError(
-            "Required teleconnection cache is unavailable or was built with "
-            f"different settings or inputs: {out_file}"
-        )
-
-    parts: list[xr.Dataset] = []
-    for row in inventory.itertuples():
-        if getattr(row, "status", "") != "ready":
-            continue
+    def compute_row(row: Any) -> xr.Dataset:
         print(f"Computing {row.system} init={row.init_month:02d} {index_name} -> {row.variable}")
-        part = compute_system_teleconnection(
-            row.system,
-            row.init_month,
-            row.variable,
-            config,
+        return compute_system_teleconnection(
+            row.system, row.init_month, row.variable, config,
             resource_tracker=resource_tracker,
         )
-        parts.append(part)
 
-    metrics_ds = assemble_teleconnection_dataset(parts)
-    metrics_ds.attrs.update({
-        "schema": "teleconnection_metrics_v1",
-        "fingerprint": fingerprint,
-        "upstream_index": index_name,
-        "configuration_json": json.dumps(config, sort_keys=True, default=str),
-        "source_inventory_json": json.dumps(file_signature(all_source_paths), sort_keys=True),
-        "forecast_definition": "correlation across initialization years using ensemble-mean upstream index and ensemble-mean downstream field",
-        "observed_definition": "correlation across matching target dates using observed upstream index and observed downstream anomaly",
-        "season_definition": "centered three-month means inherited from upstream caches",
-        "pvalue_note": "classical Pearson t test; no field-significance or autocorrelation correction",
-    })
-
-    if config.get("dask", {}).get("persist_metrics", False):
-        metrics_ds = metrics_ds.persist()
-
-    # Save per-system slices to <Experiment>/leadtime_telec/
-    if "system" in metrics_ds:
-        for sys_val in metrics_ds["system"].values:
-            sys_file = system_telec_path(diag_root, str(sys_val), filename)
-            sys_file.parent.mkdir(parents=True, exist_ok=True)
-            atomic_to_netcdf(metrics_ds.sel(system=[sys_val]), sys_file)
-
-    obs_vars = [v for v in metrics_ds.data_vars if "observed" in v or v == "downstream_lead"]
-    if obs_vars:
-        obs_file = observed_telec_path(diag_root, filename)
-        obs_file.parent.mkdir(parents=True, exist_ok=True)
-        atomic_to_netcdf(
-            metrics_ds[obs_vars].isel(system=0).drop_vars("system", errors="ignore"), obs_file
-        )
-
-    # Only write to out_file if caller explicitly specified a non-multimodel output_dir (e.g. tests)
-    if "multimodel" not in str(output_dir):
-        output_dir.mkdir(parents=True, exist_ok=True)
-        atomic_to_netcdf(metrics_ds, out_file)
-
-    first_sys_file = (
-        system_telec_path(diag_root, systems[0], filename) if systems else out_file
+    return ensure_system_results(
+        config,
+        inventory,
+        filename=combined_path.name,
+        schema=TELECONNECTION_SCHEMA,
+        compute_row=compute_row,
+        attrs={
+            "upstream_index": index_name,
+            "forecast_definition": "correlation across initialization years using ensemble-mean upstream index and ensemble-mean downstream field",
+            "observed_definition": "correlation across matching target dates using observed upstream index and observed downstream anomaly",
+            "season_definition": "centered three-month means inherited from upstream caches",
+            "pvalue_note": "classical Pearson t test; no field-significance or autocorrelation correction",
+        },
+        combined_path=combined_path,
+        chunks=config.get("dask", {}).get("chunks"),
+        resource_tracker=resource_tracker,
     )
-    return metrics_ds, first_sys_file, "computed"
 
 
-def _ready_source_paths(inventory: pd.DataFrame) -> list[str]:
-    """Return the source paths consumed by ready inventory rows."""
-    paths: list[str] = []
-    for row in inventory.itertuples():
-        if getattr(row, "status", "") == "ready":
-            for col in ("index_forecast", "index_observed", "field_forecast", "field_observed"):
-                val = getattr(row, col, None)
-                if val:
-                    paths.append(str(val))
-    return paths
-
+def stale_teleconnection_systems(
+    config: Mapping[str, Any], inventory: pd.DataFrame
+) -> list[str]:
+    """Systems ``ensure_teleconnection_dataset`` would compute rather than load."""
+    register_e3sm_cases(config)
+    return stale_systems(
+        config, inventory,
+        filename=teleconnection_cache_path(config, inventory).name,
+        schema=TELECONNECTION_SCHEMA,
+    )
 
 
 def output_grid_token(config: Mapping[str, Any], variables: Sequence[str]) -> str:
@@ -1461,19 +1494,12 @@ def output_grid_token(config: Mapping[str, Any], variables: Sequence[str]) -> st
 def teleconnection_cache_path(
     config: Mapping[str, Any], inventory: pd.DataFrame
 ) -> Path:
-    """Return the exact provenance-aware output path without opening a cache."""
+    """Return the combined result path; its name is shared by the per-system files.
+
+    Each system's saved result is ``<diag_root>/<folder>/leadtime_telec/
+    <folder>_<name>``; see ``stale_teleconnection_systems`` to check them.
+    """
     register_e3sm_cases(config)
-    return _teleconnection_cache_details(config, inventory)[0]
-
-
-def _teleconnection_cache_details(
-    config: Mapping[str, Any], inventory: pd.DataFrame
-) -> tuple[Path, str, list[str]]:
-    """Build one internally consistent cache identity from the inventory."""
-    source_paths = _ready_source_paths(inventory)
-    fingerprint = compute_provenance_fingerprint(
-        config, source_paths
-    )
     selection = teleconnection_config(config)
     index_name = str(selection["upstream_index"]).replace(".", "").strip()
     raw_var = selection.get("downstream_variable")
@@ -1507,4 +1533,4 @@ def _teleconnection_cache_details(
 
     output_dir = Path(config["paths"].get("output_dir", DEFAULT_OUTPUT_DIR))
     path = output_dir / f"teleconnection_{index_name}_{variable}{year_suffix}{grid_suffix}.nc"
-    return path, fingerprint, source_paths
+    return path
