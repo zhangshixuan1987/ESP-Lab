@@ -5,7 +5,9 @@
 #   cd /path/to/ESP-Lab
 #   ACCOUNT=<allocation> bash scripts/slurm/submit_all_workflows.sh
 #
-# Stage A (no dependencies): 0, 1a (atm/ocn/lnd/ice), 3a, 4a, 5a, 6a, 7a
+# Stage 0 (no dependencies): 0 (CESM-SMYLE benchmark)
+# Stage A: 1a (lnd), 4a, 7a at once; 1a (atm/ocn/ice), 3a, 5a, 6a after
+#          stage 0, because they read the benchmark it writes
 # Stage B (after stage A):    1b, 1d, 2a, 3b, 4b + 4c, 5b, 6b, 7b
 # Stage C (after 1b):         1c
 # Stage D (after all):        8 (gallery page)
@@ -65,8 +67,7 @@ submit() {
 list a_1a_atm < <(each "$J/1a_atm_leadtime_acc_skill_map.ipynb field=" ${ATM_FIELDS})
 list a_1a_ocn < <(each "$J/1a_ocn_leadtime_acc_skill_map.ipynb field=" ${OCN_FIELDS})
 list a_1a_lnd < <(each "$J/1a_lnd_leadtime_acc_skill_map.ipynb field=" ${LND_FIELDS})
-list a_1a_ice < <(each "$J/1a_ice_leadtime_acc_skill_map.ipynb field=SIC HEMISPHERE=" NH SH
-                  echo "$J/0_run_cesm_smyle_benchmark.ipynb")
+list a_1a_ice < <(each "$J/1a_ice_leadtime_acc_skill_map.ipynb field=SIC HEMISPHERE=" NH SH)
 # 3a runs one index at a time: the first builds the shared SST-index files.
 list a_3a < <(each "$J/3a_sst_skill_ts.ipynb INDEX=" ${SST_INDICES})
 list a_4a < <(echo "$J/4a_eli_skill_ts.ipynb")
@@ -78,15 +79,19 @@ list a_6a < <(each "$J/6a_atm_shock_ts.ipynb field=" ${ATM_FIELDS}
 # TC outputs do not change; reuse them instead of the notebooks' overwrite default.
 list a_7a < <(each "$J/7a_tc_method_analysis.ipynb OVERWRITE_OUTPUT=False case=" JRA55_FOSIRL Reanalysis)
 
-stage_a=()
-stage_a+=("$(submit a_1a_atm 4 12:00:00)")
-stage_a+=("$(submit a_1a_ocn 3 12:00:00)")
+# The benchmark must exist before the notebooks that read it start.
+list s0_benchmark < <(echo "$J/0_run_cesm_smyle_benchmark.ipynb")
+s0_benchmark="$(submit s0_benchmark 1 06:00:00)"
+
+stage_a=("${s0_benchmark}")
+stage_a+=("$(submit a_1a_atm 4 12:00:00 "${s0_benchmark}")")
+stage_a+=("$(submit a_1a_ocn 3 12:00:00 "${s0_benchmark}")")
 stage_a+=("$(submit a_1a_lnd 3 12:00:00)")
-stage_a+=("$(submit a_1a_ice 3 12:00:00)")
-stage_a+=("$(submit a_3a 1 12:00:00)")
+stage_a+=("$(submit a_1a_ice 3 12:00:00 "${s0_benchmark}")")
+stage_a+=("$(submit a_3a 1 12:00:00 "${s0_benchmark}")")
 stage_a+=("$(submit a_4a 1 06:00:00)")
-stage_a+=("$(submit a_5a 4 12:00:00)")
-stage_a+=("$(submit a_6a 4 12:00:00)")
+stage_a+=("$(submit a_5a 4 12:00:00 "${s0_benchmark}")")
+stage_a+=("$(submit a_6a 4 12:00:00 "${s0_benchmark}")")
 stage_a+=("$(submit a_7a 2 12:00:00)")
 after_a="$(IFS=:; echo "${stage_a[*]}")"
 

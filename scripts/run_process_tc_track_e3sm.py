@@ -737,6 +737,19 @@ def detect_header(line: str, sequence: int) -> tuple[tuple[int, int, int, int, i
 # Core processing
 # ---------------------------------------------------------------------------
 
+def outputs_complete(track_out: Path, hist_out: Path) -> bool:
+    """True when a published track/histogram pair can be reused.
+
+    Both files are renamed into place only after the whole pipeline succeeds,
+    so an existing empty track is a valid zero-storm result (as in
+    workflows/tropical_cyclones/inputs.py); the histogram is never empty.
+    """
+    return (
+        track_out.is_file()
+        and hist_out.is_file() and hist_out.stat().st_size > 0
+    )
+
+
 def process_member(
     case: str,
     member: str,
@@ -775,11 +788,7 @@ def process_member(
     track_tmp  = track_out.with_name(track_out.name + ".tmp")
     hist_tmp   = hist_out.with_name(hist_out.name + ".tmp")
 
-    outputs_complete = (
-        track_out.is_file() and track_out.stat().st_size > 0
-        and hist_out.is_file() and hist_out.stat().st_size > 0
-    )
-    if outputs_complete and not args.force:
+    if outputs_complete(track_out, hist_out) and not args.force:
         log.info("  Skipping — complete outputs already exist: %s", track_out)
         return "skipped"
 

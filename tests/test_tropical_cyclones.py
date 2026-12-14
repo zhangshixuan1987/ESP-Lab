@@ -301,3 +301,15 @@ def test_unrecognized_track_layout_raises_instead_of_dropping_storms(tmp_path):
         read_stitch_nodes_tracks([path])
     with pytest.raises(ValueError, match="track.txt"):
         diagnostics._read_track(path, "case_2000050100", "EN00")
+
+
+def test_tracking_cli_reuses_a_published_zero_storm_track(tmp_path):
+    from scripts.run_process_tc_track_e3sm import outputs_complete
+
+    track, hist = tmp_path / "track.txt", tmp_path / "hist.nc"
+    assert not outputs_complete(track, hist)
+    track.write_text("")  # StitchNodes found no storms
+    hist.write_bytes(b"histogram")
+    assert outputs_complete(track, hist)
+    hist.write_bytes(b"")
+    assert not outputs_complete(track, hist)
