@@ -119,8 +119,16 @@ def select_seasonal_skill_file(directory: Path, init_month: int) -> Path | None:
     return max(candidates)[1] if candidates else None
 
 
-def select_monthly_skill_file(directory: Path, init_month: int, year_range: tuple[int, int]) -> Path | None:
-    """Detrended monthly skill cache for exactly the requested start years."""
+def select_monthly_skill_file(
+    directory: Path, init_month: int, year_range: tuple[int, int],
+    climatology_years: tuple[int, int] | None = None,
+) -> Path | None:
+    """Detrended monthly skill cache for exactly the requested start years.
+
+    ``climatology_years`` narrows the choice when given. More than one
+    matching file raises instead of taking whichever sorts first.
+    """
+    matches: list[Path] = []
     for path in sorted(Path(directory).glob("*.nc")):
         try:
             with xr.open_dataset(path) as dataset:
@@ -132,11 +140,25 @@ def select_monthly_skill_file(directory: Path, init_month: int, year_range: tupl
                     and int(attrs.get("initialization_year_end", -1)) == int(year_range[1])
                     and attrs.get("detrend") in _TRUE
                     and dataset.sizes.get("L", 0) >= 23
+                    and (
+                        climatology_years is None
+                        or (
+                            int(attrs.get("climatology_year_start", -1)) == int(climatology_years[0])
+                            and int(attrs.get("climatology_year_end", -1)) == int(climatology_years[1])
+                        )
+                    )
                 ):
-                    return path
+                    matches.append(path)
         except (OSError, ValueError):
             continue
-    return None
+    if len(matches) > 1:
+        listing = "\n  ".join(map(str, matches))
+        raise ValueError(
+            f"Several monthly skill files match init {int(init_month):02d} "
+            f"{year_range[0]}-{year_range[1]}; pass climatology_years or remove "
+            f"the extra files:\n  {listing}"
+        )
+    return matches[0] if matches else None
 
 
 # ---------------------------------------------------------------------------

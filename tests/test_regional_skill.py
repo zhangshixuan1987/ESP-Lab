@@ -198,7 +198,7 @@ def test_monthly_skill_cache_checks_recorded_input_provenance(tmp_path):
     provenance = mskill._provenance(observation="ERA5:1979-2019", members="EN00,EN01")
     skill.assign_attrs({**attrs, **provenance}).to_netcdf(current)
 
-    assert mskill._cache_is_current(legacy, {"field": "TS"}, provenance)  # not recorded yet
+    assert not mskill._cache_is_current(legacy, {"field": "TS"}, provenance)  # not recorded
     assert mskill._cache_is_current(current, {"field": "TS"}, provenance)
     changed = mskill._provenance(observation="ERA5:1979-2024", members="EN00,EN01")
     assert not mskill._cache_is_current(current, {"field": "TS"}, changed)
@@ -302,3 +302,40 @@ def test_monthly_skill_cache_is_not_reused_for_other_calculation_settings(tmp_pa
         produce_monthly_skill_cache(model, time, obs, **{**base, **change}).close()
         produce_monthly_skill_cache(model, time, obs, **base).close()
     assert len(calls) == 8  # every changed setting, and each return to the default, recomputes
+
+
+def test_monthly_skill_path_names_the_years_climatology_and_leads(tmp_path):
+    from workflows.leadtime_skill import monthly_skill as mskill
+
+    default = mskill._monthly_path(tmp_path, "JRA55_FOSIRL", "atm", "TS", 5, (1980, 2018))
+    assert default.name == (
+        "JRA55_FOSIRL_init05_TS_monthly_skill_y1980-2018_clim1981-2010_l1-24_detrend.nc"
+    )
+    other = mskill._monthly_path(
+        tmp_path, "JRA55_FOSIRL", "atm", "TS", 5, (1985, 2018), "_2x2deg",
+        climatology_years=(1991, 2010), nlead=12,
+    )
+    assert other.name == (
+        "JRA55_FOSIRL_init05_TS_monthly_skill_y1985-2018_clim1991-2010_l1-12_2x2deg_detrend.nc"
+    )
+
+
+def test_select_monthly_skill_file_rejects_ambiguous_matches(tmp_path):
+    from workflows.leadtime_skill import regional_skill
+
+    def write(name, clim):
+        xr.Dataset({"corr": ("L", np.zeros(24))}, attrs={
+            "frequency": "monthly", "initialization_month": 5,
+            "initialization_year_start": 1980, "initialization_year_end": 2018,
+            "climatology_year_start": clim[0], "climatology_year_end": clim[1],
+            "detrend": 1,
+        }).to_netcdf(tmp_path / name)
+
+    write("a.nc", (1981, 2010))
+    assert regional_skill.select_monthly_skill_file(tmp_path, 5, (1980, 2018)) == tmp_path / "a.nc"
+    write("b.nc", (1991, 2010))
+    with pytest.raises(ValueError, match="Several monthly skill files"):
+        regional_skill.select_monthly_skill_file(tmp_path, 5, (1980, 2018))
+    assert regional_skill.select_monthly_skill_file(
+        tmp_path, 5, (1980, 2018), climatology_years=(1991, 2010)
+    ) == tmp_path / "b.nc"

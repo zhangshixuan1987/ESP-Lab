@@ -154,14 +154,23 @@ def _skill_attrs(
 
 def _monthly_path(
     root: str | Path, source_tag: str, cache_realm: str, field: str,
-    init_month: int, year_end: int, grid_token: str = "",
+    init_month: int, years: tuple[int, int], grid_token: str = "", *,
+    climatology_years: tuple[int, int] = (1981, 2010), nlead: int = 24,
 ) -> Path:
+    """Fixed, readable file name built from the start years, climatology and leads.
+
+    Different start-year spans, climatologies or lead counts get different
+    files instead of overwriting one another.
+    """
     directory = leadtime_acc_dir(
         source_tag, "skill_monthly", cache_realm, field, root=Path(root)
     )
+    year_start, year_end = (int(year) for year in years)
+    clim_start, clim_end = (int(year) for year in climatology_years)
     return directory / (
         f"{source_init_prefix(source_tag, init_month)}_{field}_monthly_skill_"
-        f"y1980-{year_end}_clim1981-2010_l1-24{grid_token}_detrend.nc"
+        f"y{year_start}-{year_end}_clim{clim_start}-{clim_end}_l1-{int(nlead)}"
+        f"{grid_token}_detrend.nc"
     )
 
 
@@ -175,16 +184,17 @@ def _grid_names(grid_degrees: float) -> tuple[str, str]:
 def _cache_is_current(
     path: Path, attrs: Mapping[str, object], provenance: Mapping[str, str] | None = None,
 ) -> bool:
-    """``provenance`` (input data and sampling) is checked when the cache
-    records it; caches written before it was recorded remain usable."""
-    expected = {**attrs, "frequency": "monthly", "cache_kind": "monthly_skill_v1"}
+    """True when the cache records these settings and this ``provenance``
+    (input data and sampling). A cache that does not record a value is
+    rebuilt, never assumed to match."""
+    expected = {
+        **attrs, **dict(provenance or {}),
+        "frequency": "monthly", "cache_kind": "monthly_skill_v1",
+    }
     compatible, _ = cache_status(
         path, expected_attrs=expected, required_variables=MONTHLY_SKILL_VARIABLES
     )
-    if not compatible or not provenance:
-        return compatible
-    with xr.open_dataset(path) as dataset:
-        return all(str(dataset.attrs.get(key, value)) == value for key, value in provenance.items())
+    return compatible
 
 
 def _conversion_attrs(*converters) -> dict[str, str]:
@@ -270,7 +280,8 @@ def build_smyle_monthly_skill_caches(
                 target_grid=grid_name,
             ) | _conversion_attrs(smyle_convert)
             path = _monthly_path(diagnostic_root, "CESM-SMYLE", cache_realm, field,
-                                 init_month, int(year_end), grid_token)
+                                 init_month, (int(years[0]), int(years[-1])), grid_token,
+                                 climatology_years=climatology_years, nlead=int(nlead))
             provenance = _provenance(
                 observation=_observation_source(cfg, observation_root),
                 model=Path(benchmark_dir).resolve(), members=int(nens), nlead=int(nlead),
@@ -362,7 +373,8 @@ def build_atmospheric_monthly_skill_caches(
                 ) | _conversion_attrs(pre_regrid_convert, cfg["model_convert"])
                 path = _monthly_path(
                     diagnostic_root, source_tag, cache_realm, field,
-                    init_month, int(year_end), grid_token,
+                    init_month, (int(years[0]), int(years[-1])), grid_token,
+                    climatology_years=climatology_years, nlead=int(nlead),
                 )
                 provenance = _provenance(
                     observation=_observation_source(cfg, observation_root),
@@ -471,7 +483,8 @@ def build_land_monthly_skill_caches(
                 )
                 path = _monthly_path(
                     diagnostic_root, source_tag, cache_realm, field,
-                    init_month, int(year_end),
+                    init_month, (int(years[0]), int(years[-1])),
+                    climatology_years=climatology_years, nlead=int(nlead),
                 )
                 provenance = _provenance(
                     observation=reference_config["path"],
