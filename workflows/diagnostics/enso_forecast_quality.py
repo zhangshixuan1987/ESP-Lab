@@ -68,16 +68,33 @@ TARGETS = {
     "Nov→JJA": dict(init_month=11, leads=(7, 8, 9), tests="decay, persistence or transition across spring"),
 }
 
-# Archive files and the fold table they were approved with (sha256 of the CSV bytes).
+# Archive files shared by every cross-validation variant.
 ARCHIVE_FILES = {
     "raw": "raw/nino34_raw.nc",
     "obs": "raw/obs_reference.nc",
-    "membership": "cv/cv_primary_membership.csv",
-    "cv_reference": "cv_skill/cv_nino34_primary.nc",
     "benchmarks": "cv_skill/cv_benchmarks_primary.nc",
 }
-APPROVED_MEMBERSHIP_SHA256 = "8f1add43d2148a6d1473728e764fddc117320ffa7d1210ff556666ab794ddef1"
-APPROVED_SCHEME_HASH = "866cc1958449a3dbee4016ec13cb7bfe5a94ab9928decde898629f23bd1f5bb3"
+PRIMARY_MEMBERSHIP = ("cv/cv_primary_membership.csv",
+                      "8f1add43d2148a6d1473728e764fddc117320ffa7d1210ff556666ab794ddef1",
+                      "866cc1958449a3dbee4016ec13cb7bfe5a94ab9928decde898629f23bd1f5bb3")
+LOYO_MEMBERSHIP = ("cv/cv_loyo_membership.csv",
+                   "7ebf3da9e835aa3a12b6e291723e4b8350d4fda36d08765fe2d78c9ff7c37235",
+                   "6af62c73b07022ec415d37450934fd19a0ed7c3016d7085b05d588cddbb3a5c3")
+# Cross-validation variants of the ENSO study: fold table (file, sha256 of the CSV bytes,
+# the study's scheme hash), the study's held-out anomalies they must reproduce, and how the
+# lead climatology is formed from the training starts:
+#   mean   - training-start mean (the approved primary analysis);
+#   trend  - linear trend in start year fitted to the training starts, evaluated at each year;
+#   regime - training-start mean over the held-out year's regime only (starts before / from SPLIT_YEAR).
+SPLIT_YEAR = 1999
+VARIANTS = {
+    "primary": dict(membership=PRIMARY_MEMBERSHIP, reference="cv_skill/cv_nino34_primary.nc", climatology="mean"),
+    "loyo": dict(membership=LOYO_MEMBERSHIP, reference="cv_skill/cv_nino34_loyo.nc", climatology="mean"),
+    "detrended": dict(membership=PRIMARY_MEMBERSHIP, reference="cv_skill/cv_nino34_primary_detrended.nc",
+                      climatology="trend"),
+    "split1999": dict(membership=PRIMARY_MEMBERSHIP, reference="cv_skill/cv_nino34_primary_split1999.nc",
+                      climatology="regime"),
+}
 
 # Scores returned by :func:`aggregate_scores`; for those in LOWER_IS_BETTER a negative
 # FOSIR - Reanalysis difference favours FOSIR.
@@ -94,26 +111,32 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def load_archive(data_dir, check_membership: bool = True) -> dict:
-    """Read the archive and check that its fold table is the approved one.
+def load_archive(data_dir, variant: str = "primary", check_membership: bool = True) -> dict:
+    """Read the archive for one cross-validation ``variant`` and check its fold table.
 
     Returns ``raw`` (strategy, init_month, init_year, member, lead), ``obs``
     (init_month, init_year, lead: observed Niño-3.4 at each case's valid month),
-    ``membership`` (DataFrame), ``predictors`` (init_month, init_year, predictor)
-    and ``paths``.
+    ``membership`` (DataFrame), ``predictors`` (init_month, init_year, predictor),
+    ``variant``, ``climatology`` and ``paths``.
     """
+    if variant not in VARIANTS:
+        raise ValueError(f"unknown variant {variant!r}; choose from {list(VARIANTS)}")
+    spec = VARIANTS[variant]
+    mem_file, mem_sha, scheme_hash = spec["membership"]
     data_dir = Path(data_dir)
     paths = {k: data_dir / v for k, v in ARCHIVE_FILES.items()}
+    paths["membership"] = data_dir / mem_file
+    paths["cv_reference"] = data_dir / spec["reference"]
     missing = [str(p) for p in paths.values() if not p.is_file()]
     if missing:
         raise FileNotFoundError(f"ENSO-study archive incomplete, missing: {missing}")
     if check_membership:
         sha = _sha256(paths["membership"])
-        if sha != APPROVED_MEMBERSHIP_SHA256:
+        if sha != mem_sha:
             raise ValueError(f"{paths['membership']} is not the approved fold table (sha256 {sha})")
         ref_hash = xr.open_dataset(paths["cv_reference"]).attrs.get("membership_sha256")
-        if ref_hash != APPROVED_SCHEME_HASH:
-            raise ValueError(f"{paths['cv_reference']} was built with folds {ref_hash}, not the approved scheme")
+        if ref_hash != scheme_hash:
+            raise ValueError(f"{paths['cv_reference']} was built with folds {ref_hash}, not {mem_file}")
 
     with xr.open_dataset(paths["raw"]) as ds:
         raw = ds["nino34"].load()
@@ -127,7 +150,8 @@ def load_archive(data_dir, check_membership: bool = True) -> dict:
     with xr.open_dataset(paths["benchmarks"]) as ds:
         predictors = ds["predictors"].load()
     membership = pd.read_csv(paths["membership"])
-    return dict(raw=raw, obs=obs, membership=membership, predictors=predictors, paths=paths)
+    return dict(raw=raw, obs=obs, membership=membership, predictors=predictors, paths=paths,
+                variant=variant, climatology=spec["climatology"])
 
 
 def fold_roles(membership: pd.DataFrame, strategy: str, init_month: int) -> dict:
@@ -142,6 +166,30 @@ def fold_roles(membership: pd.DataFrame, strategy: str, init_month: int) -> dict
     return out
 
 
+def fold_climatology(da: xr.DataArray, train: np.ndarray, year: int, mode: str = "mean"):
+    """Lead climatology of one fold: ``(at the held-out year, at each training year, training years used)``.
+
+    ``da`` has ``init_year`` (and optionally ``member``) and ``lead``. ``mode`` as in
+    :data:`VARIANTS`: training mean, training linear trend in start year (fitted to
+    the member mean), or training mean over the held-out year's regime.
+    """
+    if mode == "regime":
+        train = train[train < SPLIT_YEAR] if year < SPLIT_YEAR else train[train >= SPLIT_YEAR]
+    tr = da.sel(init_year=train)
+    if "member" in tr.dims:
+        tr = tr.mean("member")
+    if mode in ("mean", "regime"):
+        c = tr.mean("init_year")
+        return c, c, train
+    if mode == "trend":
+        coef = np.polyfit(train.astype(float), tr.transpose("init_year", "lead").values, 1)
+        line = lambda yrs: xr.DataArray(np.outer(np.atleast_1d(yrs), coef[0]) + coef[1],
+                                        dims=("init_year", "lead"), coords={"init_year": np.atleast_1d(yrs),
+                                                                          "lead": tr["lead"]})
+        return line(year).isel(init_year=0, drop=True), line(train), train
+    raise ValueError(f"unknown climatology mode {mode!r}")
+
+
 def check_against_reference(archive: Mapping, atol: float = 1e-10) -> pd.DataFrame:
     """Largest difference between the anomalies rebuilt here and the study's held-out anomalies."""
     with xr.open_dataset(archive["paths"]["cv_reference"]) as ref:
@@ -152,9 +200,10 @@ def check_against_reference(archive: Mapping, atol: float = 1e-10) -> pd.DataFra
             raw = archive["raw"].sel(strategy=s, init_month=m)
             obs = archive["obs"].sel(init_month=m)
             dm = do = 0.0
+            mode = archive.get("climatology", "mean")
             for y, train in fold_roles(archive["membership"], s, m).items():
-                a = raw.sel(init_year=y) - raw.sel(init_year=train).mean(("init_year", "member"))
-                o = obs.sel(init_year=y) - obs.sel(init_year=train).mean("init_year")
+                a = raw.sel(init_year=y) - fold_climatology(raw, train, y, mode)[0]
+                o = obs.sel(init_year=y) - fold_climatology(obs, train, y, mode)[0]
                 dm = max(dm, float(abs(a - ref["nino34_anom"].sel(strategy=s, init_month=m, init_year=y)).max()))
                 do = max(do, float(abs(o - ref["nino34_obs_anom"].sel(strategy=s, init_month=m, init_year=y)).max()))
             rows.append(dict(strategy=s, init_month=m, max_diff_model=dm, max_diff_obs=do))
@@ -203,18 +252,19 @@ def heldout_forecasts(archive: Mapping, target: str, quantiles=(1 / 3, 2 / 3)) -
     m, leads = spec["init_month"], list(spec["leads"])
     raw_all = archive["raw"].sel(init_month=m)
     obs_all = archive["obs"].sel(init_month=m)
+    mode = archive.get("climatology", "mean")
+    seas = lambda da: da.sel(lead=leads).mean("lead")
     out = {}
     for s in STRATEGIES:
         raw = raw_all.sel(strategy=s)
         folds = fold_roles(archive["membership"], s, m)
         for y, train in folds.items():
-            clim = raw.sel(init_year=train).mean(("init_year", "member"))
-            oclim = obs_all.sel(init_year=train).mean("init_year")
-            seas = lambda da: da.sel(lead=leads).mean("lead")
-            tr_f = seas(raw.sel(init_year=train) - clim).transpose("init_year", "member").values
-            tr_o = seas(obs_all.sel(init_year=train) - oclim).values
-            f = seas(raw.sel(init_year=y) - clim).transpose("member").values
-            o = float(seas(obs_all.sel(init_year=y) - oclim))
+            clim_y, clim_tr, train = fold_climatology(raw, train, y, mode)
+            oclim_y, oclim_tr, _ = fold_climatology(obs_all, train, y, mode)
+            tr_f = seas(raw.sel(init_year=train) - clim_tr).transpose("init_year", "member").values
+            tr_o = seas(obs_all.sel(init_year=train) - oclim_tr).values
+            f = seas(raw.sel(init_year=y) - clim_y).transpose("member").values
+            o = float(seas(obs_all.sel(init_year=y) - oclim_y))
             crps_c = float(ps._fair_crps_np(tr_o[:, None], np.array([o]))[0])
             olo, ohi = np.quantile(tr_o, quantiles)
             for v in VERSIONS:
@@ -271,6 +321,9 @@ def yearly_terms(ds: xr.Dataset) -> xr.Dataset:
     # Sharpness: total-variation distance of the tercile probabilities from climatology (0 .. 2/3).
     sharp = 0.5 * sum(abs(p - 1 / 3) for p, _ in probs.values())
     return xr.Dataset(dict(em=em, obs=obs, err=em - obs, se=(em - obs) ** 2, s2=s2, crps=crps,
+                           # observation minus ensemble mean in units of the error-consistent spread;
+                           # for a reliable ensemble Student-t with M - 1 dof (sd sqrt((M-1)/(M-3)))
+                           zerr=(obs - em) / np.sqrt((1 + 1 / M) * s2),
                            crps_clim=ds["crps_clim"], rank=below, inside=inside.astype(float),
                            below_min=(obs < fc.min("member")).astype(float),
                            above_max=(obs > fc.max("member")).astype(float),
@@ -437,10 +490,13 @@ def rank_histograms(t: xr.Dataset) -> xr.DataArray:
 
 # ---------------------------------------------------------------- initial-state dependence (Example B)
 def initial_state_regression(t: xr.Dataset, predictors: xr.DataArray, init_month: int,
-                             idx_draws: np.ndarray | None = None) -> pd.DataFrame:
-    """Regression of the ensemble-mean error on the standardized observed S0 and H0.
+                             idx_draws: np.ndarray | None = None, variable: str = "err") -> pd.DataFrame:
+    """Regression of a per-year error on the standardized observed S0 and H0.
 
-    ``err = c + beta_S * S0 + beta_H * H0 + e`` per version and strategy, plus the
+    ``variable`` is ``err`` (ensemble mean minus observation, degC), ``zerr``
+    (observation minus mean in spread units) or an indicator such as ``below_min``
+    (a linear-probability fit).
+    ``y = c + beta_S * S0 + beta_H * H0 + e`` per version and strategy, plus the
     same regression for the paired error difference (FOSIR - Reanalysis). Intervals
     come from the paired bootstrap draws ``idx_draws``; ``max_jackknife_shift`` is
     the largest change of each coefficient when one start year is left out, and
@@ -456,7 +512,7 @@ def initial_state_regression(t: xr.Dataset, predictors: xr.DataArray, init_month
 
     rows = []
     for v in t["version"].values:
-        errs = {s: t["err"].sel(version=v, strategy=s).values for s in STRATEGIES}
+        errs = {s: t[variable].sel(version=v, strategy=s).values for s in STRATEGIES}
         errs["FOSIR - Reanalysis"] = errs["FOSIR"] - errs["Reanalysis"]
         for name, e in errs.items():
             beta = fit(e)

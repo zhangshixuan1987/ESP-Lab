@@ -182,3 +182,33 @@ def test_reliability_table_counts_and_bins():
     ok = rel.dropna(subset=["obs_freq"])
     assert ((ok.lo <= ok.obs_freq + 1e-12) & (ok.obs_freq <= ok.hi + 1e-12)).all()
     assert rel.bin.iloc[-1].endswith("]")
+
+
+@pytest.mark.parametrize("variant_mode", ["mean", "trend", "regime"])
+def test_fold_climatology_modes(variant_mode):
+    years = np.arange(1980, 2019)
+    vals = 0.1 * (years - 1980)[:, None] + np.zeros((len(years), 3))
+    da = xr.DataArray(vals, dims=("init_year", "lead"), coords=dict(init_year=years, lead=[0, 1, 2]))
+    train = years[years != 2005]
+    at_y, at_train, used = efq.fold_climatology(da, train, 2005, variant_mode)
+    if variant_mode == "trend":
+        np.testing.assert_allclose(at_y.values, 2.5)                 # a linear trend is removed exactly
+        np.testing.assert_allclose((da.sel(init_year=used) - at_train).values, 0, atol=1e-12)
+    elif variant_mode == "regime":
+        assert used.min() >= efq.SPLIT_YEAR
+        np.testing.assert_allclose(at_y.values, da.sel(init_year=used).mean("init_year").values)
+    else:
+        assert len(used) == len(train)
+
+
+def test_standardized_error_of_reliable_ensemble_has_unit_variance():
+    rng = np.random.default_rng(7)
+    n, M = 4000, 10
+    centre = rng.normal(size=n)
+    fc = centre[:, None] + rng.normal(size=(n, M))
+    obs = centre + rng.normal(size=n)
+    ds = xr.Dataset(dict(fc=(("year", "member"), fc), obs=("year", obs), fc_lo=-0.5, fc_hi=0.5,
+                         obs_lo=-0.5, obs_hi=0.5, crps_clim=("year", np.ones(n))), coords=dict(year=np.arange(n)))
+    z = efq.yearly_terms(ds)["zerr"].values
+    # The per-year spread comes from M members, so z is Student-t with M - 1 degrees of freedom.
+    assert abs(z.mean()) < 0.05 and z.std() == pytest.approx(np.sqrt((M - 1) / (M - 3)), abs=0.04)
