@@ -1,0 +1,137 @@
+import numpy as np
+import pandas as pd
+import pytest
+import xarray as xr
+
+from workflows.diagnostics import enso_forecast_quality as efq
+
+
+def _archive(n_years=20, n_members=10, seed=0, damp=(1.0, 0.5), noise=(0.5, 0.5)):
+    """Synthetic archive: obs signal plus lead-dependent drift; strategy 2 is damped."""
+    rng = np.random.default_rng(seed)
+    years = np.arange(1980, 1980 + n_years)
+    leads = np.arange(24)
+    signal = rng.normal(size=(2, n_years, 24))                      # init_month, year, lead
+    raw = np.empty((2, 2, n_years, n_members, 24))
+    for s in range(2):
+        drift = 0.05 * (s + 1) * leads
+        raw[s] = (damp[s] * signal[:, :, None] + drift
+                  + rng.normal(scale=noise[s], size=(2, n_years, n_members, 24)) + 27.0)
+    coords = dict(strategy=list(efq.STRATEGIES), init_month=[5, 11], init_year=years,
+                  member=[f"EN{i:02d}" for i in range(n_members)], lead=leads)
+    raw = xr.DataArray(raw, dims=list(coords), coords=coords, name="nino34")
+    obs = xr.DataArray(signal + 27.0 + 0.3 * rng.normal(size=signal.shape),
+                       dims=("init_month", "init_year", "lead"),
+                       coords=dict(init_month=[5, 11], init_year=years, lead=leads))
+    rows = []
+    for s in efq.STRATEGIES:
+        for m in (5, 11):
+            for f in years:
+                for y in years:
+                    role = "verify" if y == f else ("excluded" if abs(int(y) - int(f)) == 1 else "train")
+                    rows.append(dict(fold_year=f, strategy=s, init_month=m, init_year=y, role=role))
+    pred = xr.DataArray(rng.normal(size=(2, n_years, 2)), dims=("init_month", "init_year", "predictor"),
+                        coords=dict(init_month=[5, 11], init_year=years, predictor=["S0", "H0"]))
+    return dict(raw=raw, obs=obs, membership=pd.DataFrame(rows), predictors=pred)
+
+
+def test_calibration_recovers_slope_and_spread():
+    rng = np.random.default_rng(1)
+    obs = rng.normal(size=2000)
+    mean = 0.5 * obs                                  # damped mean: slope a = 2 corrects it
+    members = mean[:, None] + rng.normal(scale=0.2, size=(2000, 10))
+    a, b = efq.calibration_coefficients(members - members.mean(), obs - obs.mean())
+    assert a == pytest.approx(2.0 / (1 + 0.04 / 10 / 0.25), rel=0.05)
+    cal = efq.apply_calibration(members, a, b)
+    resid = obs - cal.mean(1)
+    assert (1 + 1 / 10) * cal.var(1, ddof=1).mean() == pytest.approx(resid.var(ddof=1), rel=0.05)
+
+
+def test_heldout_uses_training_mean_only():
+    arch = _archive()
+    ds = efq.heldout_forecasts(arch, "May→JJA")
+    train = efq.fold_roles(arch["membership"], "FOSIR", 5)[1990]
+    raw = arch["raw"].sel(strategy="FOSIR", init_month=5)
+    clim = raw.sel(init_year=train).mean(("init_year", "member"))
+    expect = (raw.sel(init_year=1990) - clim).sel(lead=[1, 2, 3]).mean("lead")
+    got = ds["fc"].sel(version="clim", strategy="FOSIR", year=1990)
+    np.testing.assert_allclose(got.values, expect.values)
+    assert ds["n_train"].sel(version="clim", strategy="FOSIR", year=1990) == len(train)
+    assert (ds["a"].sel(version="clim") == 1).all()
+
+
+def test_fold_roles_rejects_bad_fold():
+    arch = _archive(n_years=6)
+    mem = arch["membership"].copy()
+    mem.loc[(mem.fold_year == 1982) & (mem.init_year == 1983), "role"] = "verify"
+    with pytest.raises(ValueError, match="fold 1982"):
+        efq.fold_roles(mem, "FOSIR", 5)
+
+
+def test_damped_strategy_has_same_acc_lower_sd_ratio_and_calibration_removes_it():
+    arch = _archive(n_years=39, damp=(1.0, 0.4), noise=(0.2, 0.08))
+    terms = efq.yearly_terms(efq.heldout_forecasts(arch, "Nov→DJF"))
+    sc = efq.aggregate_scores(terms)
+    acc = sc["acc"].sel(version="clim")
+    assert abs(float(acc.sel(strategy="FOSIR") - acc.sel(strategy="Reanalysis"))) < 0.1
+    sd = sc["sd_ratio"].sel(version="clim")
+    assert float(sd.sel(strategy="Reanalysis")) < 0.6 < float(sd.sel(strategy="FOSIR"))
+    cal = sc["sd_ratio"].sel(version="cal")
+    assert abs(float(cal.sel(strategy="FOSIR") - cal.sel(strategy="Reanalysis"))) < 0.25
+
+
+def test_reliable_ensemble_coverage_and_spread_error():
+    rng = np.random.default_rng(3)
+    n, M = 4000, 10
+    centre = rng.normal(size=n)
+    fc = centre[:, None] + rng.normal(size=(n, M))
+    obs = centre + rng.normal(size=n)
+    ds = xr.Dataset(dict(fc=(("year", "member"), fc), obs=("year", obs),
+                         fc_lo=-0.5, fc_hi=0.5, obs_lo=-0.5, obs_hi=0.5, crps_clim=("year", np.ones(n))),
+                    coords=dict(year=np.arange(n)))
+    t = efq.yearly_terms(ds)
+    sc = efq.aggregate_scores(t)
+    assert float(sc["coverage"]) == pytest.approx((M - 1) / (M + 1), abs=0.02)
+    assert float(sc["spread_error"]) == pytest.approx(1.0, abs=0.04)
+    hist = np.bincount(t["rank"].values.astype(int), minlength=M + 1) / n
+    assert np.abs(hist - 1 / (M + 1)).max() < 0.02
+
+
+def test_identical_strategies_give_zero_paired_differences():
+    arch = _archive()
+    arch["raw"].loc[dict(strategy="Reanalysis")] = arch["raw"].sel(strategy="FOSIR").values
+    terms = {"May→DJF": efq.yearly_terms(efq.heldout_forecasts(arch, "May→DJF"))}
+    table = efq.score_table(terms, n_draws=200, block=3)
+    assert np.allclose(table["diff"], 0) and np.allclose(table[["diff_p5", "diff_p95"]], 0)
+    cls = efq.classify_targets(table)
+    assert cls.acc_status.iloc[0] == "comparable"
+    assert cls.quality_differences_excluding_0.iloc[0] == "none"
+
+
+def test_block_indices_keep_runs_together():
+    idx = efq.block_indices(39, 50, 3, seed=2)
+    assert idx.shape == (50, 39) and idx.min() >= 0 and idx.max() <= 38
+    assert (np.diff(idx[:, :3], axis=1) == 1).all()
+
+
+def test_vectorized_draws_match_single_draws():
+    arch = _archive()
+    t = efq.yearly_terms(efq.heldout_forecasts(arch, "Nov→JJA"))
+    idx = efq.block_indices(t.sizes["year"], 4, 3)
+    many = efq.aggregate_scores(t, idx)
+    for k in range(4):
+        one = efq.aggregate_scores(t, idx[k])
+        xr.testing.assert_allclose(many.isel(draw=k), one)
+
+
+def test_initial_state_regression_finds_planted_dependence():
+    arch = _archive(n_years=39)
+    t = efq.yearly_terms(efq.heldout_forecasts(arch, "Nov→JJA"))
+    p = arch["predictors"].sel(init_month=11)
+    h = ((p.sel(predictor="H0") - p.sel(predictor="H0").mean()) / p.sel(predictor="H0").std()).values
+    t["err"].loc[dict(strategy="FOSIR")] = t["err"].sel(strategy="Reanalysis").values + 0.8 * h
+    reg = efq.initial_state_regression(t, arch["predictors"], 11, efq.block_indices(39, 200, 3))
+    d = reg[(reg.series == "FOSIR - Reanalysis") & (reg.version == "clim")].set_index("predictor")
+    assert d.loc["H0", "beta"] == pytest.approx(0.8, abs=1e-8)
+    assert abs(d.loc["S0", "beta"]) < 1e-8
+    assert d.loc["H0", "p5"] > 0.5
