@@ -135,3 +135,50 @@ def test_initial_state_regression_finds_planted_dependence():
     assert d.loc["H0", "beta"] == pytest.approx(0.8, abs=1e-8)
     assert abs(d.loc["S0", "beta"]) < 1e-8
     assert d.loc["H0", "p5"] > 0.5
+
+
+def test_mse_decomposition_is_exact():
+    arch = _archive(n_years=39, damp=(1.0, 0.4))
+    sc = efq.aggregate_scores(efq.yearly_terms(efq.heldout_forecasts(arch, "May→DJF")))
+    parts = sc["nmse_bias"] + sc["nmse_amp"] + sc["nmse_corr"]
+    xr.testing.assert_allclose(parts, sc["nmse"])
+    sd_o = sc["rmse"] / np.sqrt(sc["nmse"])
+    assert np.all(sd_o > 0)
+
+
+def test_probability_terms_are_consistent():
+    arch = _archive(n_years=39)
+    t = efq.yearly_terms(efq.heldout_forecasts(arch, "Nov→DJF"))
+    np.testing.assert_allclose((t.p_cold + t.p_neutral + t.p_warm).values, 1)
+    np.testing.assert_allclose((t.o_cold + t.o_neutral + t.o_warm).values, 1)
+    np.testing.assert_allclose((t.below_min + t.inside + t.above_max).values, 1)
+    assert float(t.sharpness.min()) >= 0 and float(t.sharpness.max()) <= 2 / 3 + 1e-12
+    # Two-category RPS of ordered terciles equals the cold plus not-warm cumulative Brier terms.
+    M = t.attrs["n_members"]
+    c2, k2 = 1 - t.p_warm, 1 - t.o_warm
+    np.testing.assert_allclose((t.bs_cold + (c2 - k2) ** 2 - c2 * (1 - c2) / (M - 1)).values, t.rps.values)
+
+
+def test_climatological_probabilities_have_zero_sharpness_and_bss():
+    n, M = 300, 9
+    rng = np.random.default_rng(5)
+    obs = rng.normal(size=n)
+    fc = np.tile(np.r_[-1.0, -1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0], (n, 1))   # 3 members per tercile
+    ds = xr.Dataset(dict(fc=(("year", "member"), fc), obs=("year", obs), fc_lo=-0.5, fc_hi=0.5,
+                         obs_lo=np.quantile(obs, 1 / 3), obs_hi=np.quantile(obs, 2 / 3),
+                         crps_clim=("year", np.ones(n))), coords=dict(year=np.arange(n)))
+    t = efq.yearly_terms(ds)
+    sc = efq.aggregate_scores(t)
+    assert float(sc.sharpness) == pytest.approx(0, abs=1e-12)
+    # Fair Brier of exact 1/3 from 9 members is (1/3-o)^2 - (2/9)/8, slightly below the reference.
+    assert float(sc.bss_warm) == pytest.approx(1 - (2 / 9 - 1 / 36) / (2 / 9), abs=0.02)
+
+
+def test_reliability_table_counts_and_bins():
+    arch = _archive(n_years=39)
+    t = efq.yearly_terms(efq.heldout_forecasts(arch, "May→DJF"))
+    rel = efq.reliability_table(t, "warm")
+    assert set(rel.groupby(["version", "strategy"]).n.sum()) == {39}
+    ok = rel.dropna(subset=["obs_freq"])
+    assert ((ok.lo <= ok.obs_freq + 1e-12) & (ok.obs_freq <= ok.hi + 1e-12)).all()
+    assert rel.bin.iloc[-1].endswith("]")

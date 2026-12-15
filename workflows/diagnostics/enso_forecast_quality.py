@@ -33,7 +33,12 @@ ensemble-mean ACC, RMSE and standard-deviation ratio; fair CRPS and CRPSS
 against the training-observation climatology; spread, spread/error ratio
 (``sqrt((1 + 1/M) mean s^2 / mean e^2)``, 1 for a reliable ensemble);
 coverage of the member range (expected ``(M - 1)/(M + 1)`` = 0.82 for M = 10);
-verification ranks; fair RPS and RPSS for cold/neutral/warm terciles.
+verification ranks, with the frequencies below the lowest and above the highest
+member (``1/(M + 1)`` each when reliable); fair RPS and RPSS for cold/neutral/warm
+Niño-3.4 tercile categories, fair Brier scores and skill scores per category,
+sharpness (distance of the tercile probabilities from 1/3 each) and reliability in
+a few fixed probability bins; and the MSE decomposition
+``MSE / sd_o^2 = bias^2 / sd_o^2 + (q - r)^2 + (1 - r^2)``, ``q = sd_f / sd_o``.
 
 Strategy differences are paired: every bootstrap draw resamples the same start
 years for both strategies, in blocks of consecutive years.
@@ -76,9 +81,12 @@ APPROVED_SCHEME_HASH = "866cc1958449a3dbee4016ec13cb7bfe5a94ab9928decde898629f23
 
 # Scores returned by :func:`aggregate_scores`; for those in LOWER_IS_BETTER a negative
 # FOSIR - Reanalysis difference favours FOSIR.
-SCORES = ("acc", "rmse", "sd_ratio", "slope", "crps", "crpss", "spread", "spread_error",
-          "coverage", "rps", "rpss")
-LOWER_IS_BETTER = ("rmse", "crps", "rps")
+CATEGORIES = ("cold", "neutral", "warm")   # Niño-3.4 tercile categories (fold-specific terciles)
+SCORES = ("acc", "rmse", "sd_ratio", "slope", "nmse", "nmse_bias", "nmse_amp", "nmse_corr",
+          "crps", "crpss", "spread", "spread_error", "coverage", "below_min", "above_max",
+          "rps", "rpss", "sharpness", "bs_cold", "bs_neutral", "bs_warm", "bss_cold", "bss_neutral",
+          "bss_warm")
+LOWER_IS_BETTER = ("rmse", "nmse", "crps", "rps", "bs_cold", "bs_neutral", "bs_warm")
 
 
 # ---------------------------------------------------------------- inputs
@@ -255,10 +263,20 @@ def yearly_terms(ds: xr.Dataset) -> xr.Dataset:
     k1, k2 = o_cold, 1 - o_warm
     rps = ((c1 - k1) ** 2 - c1 * (1 - c1) / (M - 1)) + ((c2 - k2) ** 2 - c2 * (1 - c2) / (M - 1))
     rps_clim = (1 / 3 - k1) ** 2 + (2 / 3 - k2) ** 2
+    p_neutral, o_neutral = 1 - p_cold - p_warm, 1 - o_cold - o_warm
+    fair_bs = lambda p, o: (p - o) ** 2 - p * (1 - p) / (M - 1)
+    probs = dict(cold=(p_cold, o_cold), neutral=(p_neutral, o_neutral), warm=(p_warm, o_warm))
+    brier = {f"bs_{k}": fair_bs(p, o) for k, (p, o) in probs.items()}
+    brier.update({f"bs_clim_{k}": (1 / 3 - o) ** 2 for k, (p, o) in probs.items()})
+    # Sharpness: total-variation distance of the tercile probabilities from climatology (0 .. 2/3).
+    sharp = 0.5 * sum(abs(p - 1 / 3) for p, _ in probs.values())
     return xr.Dataset(dict(em=em, obs=obs, err=em - obs, se=(em - obs) ** 2, s2=s2, crps=crps,
                            crps_clim=ds["crps_clim"], rank=below, inside=inside.astype(float),
-                           p_cold=p_cold, p_warm=p_warm, o_cold=o_cold, o_warm=o_warm,
-                           rps=rps, rps_clim=rps_clim),
+                           below_min=(obs < fc.min("member")).astype(float),
+                           above_max=(obs > fc.max("member")).astype(float),
+                           p_cold=p_cold, p_neutral=p_neutral, p_warm=p_warm,
+                           o_cold=o_cold, o_neutral=o_neutral, o_warm=o_warm,
+                           rps=rps, rps_clim=rps_clim, sharpness=sharp, **brier),
                       attrs=dict(n_members=M, **ds.attrs))
 
 
@@ -279,11 +297,20 @@ def aggregate_scores(t: xr.Dataset, idx: np.ndarray | None = None) -> xr.Dataset
     mse, ms2 = t["se"].mean("year"), t["s2"].mean("year")
     crps, crps_c = t["crps"].mean("year"), t["crps_clim"].mean("year")
     rps, rps_c = t["rps"].mean("year"), t["rps_clim"].mean("year")
-    return xr.Dataset(dict(
-        acc=cov / (sd_f * sd_o), rmse=np.sqrt(mse), sd_ratio=sd_f / sd_o, slope=cov / sd_f ** 2,
+    r, q = cov / (sd_f * sd_o), sd_f / sd_o
+    out = dict(
+        acc=r, rmse=np.sqrt(mse), sd_ratio=q, slope=cov / sd_f ** 2,
+        # MSE / sd_o^2 = bias^2 / sd_o^2 + (q - r)^2 + (1 - r^2), population moments over the years.
+        nmse=mse / sd_o ** 2, nmse_bias=(em.mean("year") - ob.mean("year")) ** 2 / sd_o ** 2,
+        nmse_amp=(q - r) ** 2, nmse_corr=1 - r ** 2,
         crps=crps, crpss=1 - crps / crps_c, spread=np.sqrt(ms2),
         spread_error=np.sqrt((1 + 1 / M) * ms2 / mse), coverage=t["inside"].mean("year"),
-        rps=rps, rpss=1 - rps / rps_c))
+        below_min=t["below_min"].mean("year"), above_max=t["above_max"].mean("year"),
+        rps=rps, rpss=1 - rps / rps_c, sharpness=t["sharpness"].mean("year"))
+    for k in CATEGORIES:
+        out[f"bs_{k}"] = t[f"bs_{k}"].mean("year")
+        out[f"bss_{k}"] = 1 - out[f"bs_{k}"] / t[f"bs_clim_{k}"].mean("year")
+    return xr.Dataset(out)
 
 
 # ---------------------------------------------------------------- paired, dependence-aware uncertainty
@@ -351,6 +378,39 @@ def classify_targets(table: pd.DataFrame, acc_margin: float = 0.1, version: str 
                          acc_diff=acc["diff"], acc_interval=f"[{acc[lo]:+.2f}, {acc[hi]:+.2f}]",
                          acc_status=acc_status,
                          quality_differences_excluding_0="; ".join(robust) or "none"))
+    return pd.DataFrame(rows)
+
+
+def reliability_table(t: xr.Dataset, category: str = "warm", edges=(0.0, 0.25, 0.55, 1.0),
+                      level: float = 0.90) -> pd.DataFrame:
+    """Reliability of one tercile category in a few fixed probability bins, with counts.
+
+    Per version, strategy and bin: number of forecasts, mean forecast probability,
+    observed frequency and its Wilson ``level`` interval (years treated as
+    independent, so approximate). The last bin includes its upper edge.
+    """
+    from scipy.stats import norm
+
+    z = norm.ppf(0.5 + level / 2)
+    rows = []
+    for v in t["version"].values:
+        for s in t["strategy"].values:
+            p = t[f"p_{category}"].sel(version=v, strategy=s).values
+            o = t[f"o_{category}"].sel(version=v, strategy=s).values
+            b = np.clip(np.digitize(p, edges[1:-1], right=False), 0, len(edges) - 2)
+            for i in range(len(edges) - 1):
+                sel = b == i
+                n = int(sel.sum())
+                row = dict(version=str(v), strategy=str(s), bin=f"[{edges[i]:.2f}, {edges[i + 1]:.2f}"
+                           + ("]" if i == len(edges) - 2 else ")"), n=n,
+                           p_mean=float(p[sel].mean()) if n else np.nan,
+                           obs_freq=float(o[sel].mean()) if n else np.nan, lo=np.nan, hi=np.nan)
+                if n:
+                    f = row["obs_freq"]
+                    c = (f + z * z / (2 * n)) / (1 + z * z / n)
+                    h = z * np.sqrt(f * (1 - f) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+                    row["lo"], row["hi"] = c - h, c + h
+                rows.append(row)
     return pd.DataFrame(rows)
 
 
