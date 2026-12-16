@@ -212,3 +212,39 @@ def test_standardized_error_of_reliable_ensemble_has_unit_variance():
     z = efq.yearly_terms(ds)["zerr"].values
     # The per-year spread comes from M members, so z is Student-t with M - 1 degrees of freedom.
     assert abs(z.mean()) < 0.05 and z.std() == pytest.approx(np.sqrt((M - 1) / (M - 3)), abs=0.04)
+
+
+def test_interval_score_terms():
+    # Hand example: members 1..10, obs below, inside and above the inner (2nd..9th) interval.
+    fc = xr.DataArray(np.tile(np.arange(1.0, 11.0), (3, 1)), dims=("year", "member"))
+    obs = xr.DataArray([0.0, 5.0, 12.0], dims="year")
+    inner = efq.interval_terms(fc, obs, 2)
+    alpha = 4 / 11
+    np.testing.assert_allclose(inner["width"], 7.0)
+    np.testing.assert_allclose(inner["pen"], [2 / alpha * 2.0, 0.0, 2 / alpha * 3.0])
+    np.testing.assert_array_equal(inner["inside"], [0, 1, 0])
+    assert inner["nominal"] == pytest.approx(7 / 11)
+    rng_ = efq.interval_terms(fc, obs, 1)
+    np.testing.assert_allclose(rng_["width"], 9.0)
+    np.testing.assert_allclose(rng_["pen"], [2 / (2 / 11) * 1.0, 0.0, 2 / (2 / 11) * 2.0])
+    with pytest.raises(ValueError):
+        efq.interval_terms(fc, obs, 6)
+
+
+def test_interval_coverage_matches_order_statistic_nominal():
+    rng = np.random.default_rng(11)
+    n, M = 6000, 10
+    centre = rng.normal(size=n)
+    fc = centre[:, None] + rng.normal(size=(n, M))
+    obs = centre + rng.normal(size=n)
+    ds = xr.Dataset(dict(fc=(("year", "member"), fc), obs=("year", obs), fc_lo=-0.5, fc_hi=0.5,
+                         obs_lo=-0.5, obs_hi=0.5, crps_clim=("year", np.ones(n))), coords=dict(year=np.arange(n)))
+    t = efq.yearly_terms(ds)
+    sc = efq.aggregate_scores(t)
+    assert float(sc["coverage_inner"]) == pytest.approx(t.attrs["nominal_inner"], abs=0.02)
+    assert float(sc["coverage"]) == pytest.approx(t.attrs["nominal_range"], abs=0.02)
+    assert float(sc["is_inner"]) == pytest.approx(float(sc["width_inner"] + sc["pen_inner"]))
+    # Over-dispersing the ensemble widens the interval and raises the interval score.
+    wide = ds.assign(fc=ds["fc"] * 0 + centre[:, None] + 3 * rng.normal(size=(n, M)))
+    sw = efq.aggregate_scores(efq.yearly_terms(wide))
+    assert float(sw["width_inner"]) > float(sc["width_inner"]) and float(sw["is_inner"]) > float(sc["is_inner"])

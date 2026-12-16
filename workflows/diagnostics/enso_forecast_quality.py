@@ -102,8 +102,35 @@ CATEGORIES = ("cold", "neutral", "warm")   # Niño-3.4 tercile categories (fold-
 SCORES = ("acc", "rmse", "sd_ratio", "slope", "nmse", "nmse_bias", "nmse_amp", "nmse_corr",
           "crps", "crpss", "spread", "spread_error", "coverage", "below_min", "above_max",
           "rps", "rpss", "sharpness", "bs_cold", "bs_neutral", "bs_warm", "bss_cold", "bss_neutral",
-          "bss_warm")
-LOWER_IS_BETTER = ("rmse", "nmse", "crps", "rps", "bs_cold", "bs_neutral", "bs_warm")
+          "bss_warm", "width_range", "pen_range", "is_range", "width_inner", "coverage_inner",
+          "pen_inner", "is_inner")
+LOWER_IS_BETTER = ("rmse", "nmse", "crps", "rps", "bs_cold", "bs_neutral", "bs_warm", "is_range",
+                   "is_inner")
+
+# Central prediction intervals from order statistics. With M exchangeable members and an
+# exchangeable observation, the interval [X_(k), X_(M+1-k)] has coverage (M + 1 - 2k) / (M + 1)
+# exactly, so alpha = 2k / (M + 1) needs no quantile interpolation. k = 1 is the member range
+# (9/11 for M = 10); INNER_RANK = 2 gives the 2nd-lowest..2nd-highest member (7/11 for M = 10).
+INNER_RANK = 2
+
+
+def interval_terms(fc: xr.DataArray, obs: xr.DataArray, k: int) -> dict:
+    """Width, miss penalty and interval score of the order-statistic interval [X_(k), X_(M+1-k)].
+
+    Interval score (Gneiting and Raftery 2007): IS = (u - l) + 2/alpha (l - y)+ + 2/alpha (y - u)+,
+    alpha = 2k / (M + 1); IS = width + penalty. Lower is better; it rewards narrow intervals only
+    while observations stay inside them.
+    """
+    M = fc.sizes["member"]
+    if not 1 <= k <= M // 2:
+        raise ValueError(f"order-statistic rank k={k} must lie in 1..{M // 2}")
+    srt = np.sort(fc.transpose(..., "member").values, axis=-1)
+    lo = xr.DataArray(srt[..., k - 1], dims=obs.dims, coords=obs.coords)
+    hi = xr.DataArray(srt[..., M - k], dims=obs.dims, coords=obs.coords)
+    alpha = 2 * k / (M + 1)
+    pen = 2 / alpha * ((lo - obs).clip(min=0) + (obs - hi).clip(min=0))
+    return dict(width=hi - lo, pen=pen, inside=((obs >= lo) & (obs <= hi)).astype(float),
+                nominal=1 - alpha)
 
 
 # ---------------------------------------------------------------- inputs
@@ -320,6 +347,9 @@ def yearly_terms(ds: xr.Dataset) -> xr.Dataset:
     brier.update({f"bs_clim_{k}": (1 / 3 - o) ** 2 for k, (p, o) in probs.items()})
     # Sharpness: total-variation distance of the tercile probabilities from climatology (0 .. 2/3).
     sharp = 0.5 * sum(abs(p - 1 / 3) for p, _ in probs.values())
+    rng_, inn = interval_terms(fc, obs, 1), interval_terms(fc, obs, INNER_RANK)
+    intervals = dict(width_range=rng_["width"], pen_range=rng_["pen"], width_inner=inn["width"],
+                     pen_inner=inn["pen"], inside_inner=inn["inside"])
     return xr.Dataset(dict(em=em, obs=obs, err=em - obs, se=(em - obs) ** 2, s2=s2, crps=crps,
                            # observation minus ensemble mean in units of the error-consistent spread;
                            # for a reliable ensemble Student-t with M - 1 dof (sd sqrt((M-1)/(M-3)))
@@ -329,8 +359,9 @@ def yearly_terms(ds: xr.Dataset) -> xr.Dataset:
                            above_max=(obs > fc.max("member")).astype(float),
                            p_cold=p_cold, p_neutral=p_neutral, p_warm=p_warm,
                            o_cold=o_cold, o_neutral=o_neutral, o_warm=o_warm,
-                           rps=rps, rps_clim=rps_clim, sharpness=sharp, **brier),
-                      attrs=dict(n_members=M, **ds.attrs))
+                           rps=rps, rps_clim=rps_clim, sharpness=sharp, **brier, **intervals),
+                      attrs=dict(n_members=M, nominal_range=rng_["nominal"],
+                                 nominal_inner=inn["nominal"], inner_rank=INNER_RANK, **ds.attrs))
 
 
 def aggregate_scores(t: xr.Dataset, idx: np.ndarray | None = None) -> xr.Dataset:
@@ -363,6 +394,11 @@ def aggregate_scores(t: xr.Dataset, idx: np.ndarray | None = None) -> xr.Dataset
     for k in CATEGORIES:
         out[f"bs_{k}"] = t[f"bs_{k}"].mean("year")
         out[f"bss_{k}"] = 1 - out[f"bs_{k}"] / t[f"bs_clim_{k}"].mean("year")
+    for k in ("range", "inner"):
+        out[f"width_{k}"] = t[f"width_{k}"].mean("year")
+        out[f"pen_{k}"] = t[f"pen_{k}"].mean("year")
+        out[f"is_{k}"] = out[f"width_{k}"] + out[f"pen_{k}"]
+    out["coverage_inner"] = t["inside_inner"].mean("year")
     return xr.Dataset(out)
 
 
