@@ -4,6 +4,11 @@ The primary analysis suite for ESP-Lab lives in the [`jupyter/`](https://github.
 These notebooks cover the full E3SM S2D diagnostic workflow from data preprocessing through
 skill evaluation, modes-of-variability analysis, and interactive diagnostics viewing.
 
+Edit `REGIONS` (bounds, surface masks, and labels) and `FIGURE_SETTINGS` in each
+`2a` or `2b` notebook's Settings cell. The shared drivers use these inputs
+without fallback values. `2b` reads per-start-year score caches from `1d` for
+the same field and scoring settings; it does not recompute the scores.
+
 ## Active Notebook Suite
 
 The refactored `1a_*`, `1b_*`, and `1c_*` families separate ACC, anomaly-based RMSE maps, and direct raw-value RMSE comparisons, respectively, with `atm`, `lnd`, and `ocn` variants. Atmosphere and ocean workflows can compare against CESM-SMYLE; land workflows compare E3SM cases against a configured land reference. Land `1b` reuses or computes the same normalized-RMSE skill caches as land `1a`. Land `1c` requires an absolute-value reference: the C3S TWSA anomaly product used for `TWS` is suitable for `1a`/`1b`, so for `TWS` `1c` prepares its inputs but skips the direct-RMSE cells with a message.
@@ -22,14 +27,18 @@ Fields without a CESM-SMYLE benchmark (ocean `SSS` and `OHC700`, and all land fi
 | `1c_atm_leadtime_rmse_compare.ipynb` | Model Comparison | Direct (bias-inclusive) RMSE and significance-tested model differences (atmosphere) |
 | `1c_ocn_leadtime_rmse_compare.ipynb` | Model Comparison | Direct (bias-inclusive) RMSE and significance-tested model differences (ocean: SST, SSS, OHC700) |
 | `1c_lnd_leadtime_rmse_compare.ipynb` | Model Comparison | Direct-RMSE comparison between E3SM land cases, global and CONUS (absolute-value reference required; skipped for TWS) |
-| `1d_atm_leadtime_prob_skill.ipynb` | Probabilistic Skill | Ensemble probabilistic skill (tercile RPSS, CRPSS, ROCSS, spread/RMSE), rank histograms, reliability diagrams, regional curves and paired source differences (atmosphere; E3SM and CESM-SMYLE) |
-| `1d_ocn_leadtime_prob_skill.ipynb` | Probabilistic Skill | The same for SST, SSS and OHC700 (CESM-SMYLE for SST) |
-| `1d_lnd_leadtime_prob_skill.ipynb` | Probabilistic Skill | The same for H2OSNO, H2OSOI and TWS, with a CONUS RPSS zoom |
-| `1d_ice_leadtime_prob_skill.ipynb` | Probabilistic Skill | The same for sea-ice concentration on Arctic and Antarctic polar caps |
+| `1d_atm_leadtime_prob_skill_map.ipynb` | Probabilistic Skill Maps | Per-year ensemble scores, maps (tercile RPSS, CRPSS, ROCSS, spread/RMSE), rank histograms and reliability diagrams (atmosphere; E3SM and CESM-SMYLE) |
+| `1d_ocn_leadtime_prob_skill_map.ipynb` | Probabilistic Skill Maps | The same for SST, SSS and OHC700 (CESM-SMYLE for SST) |
+| `1d_lnd_leadtime_prob_skill_map.ipynb` | Probabilistic Skill Maps | The same for H2OSNO, H2OSOI and TWS, with a CONUS RPSS zoom |
+| `1d_ice_leadtime_prob_skill_map.ipynb` | Probabilistic Skill Maps | The same for sea-ice concentration on Arctic and Antarctic polar caps |
 | `2a_atm_regional_leadtime_skill.ipynb` | Regional Skill | Regional ACC and nRMSE versus lead (seasonal rows from 1a_atm, monthly ALL-init row) for TREFHT, TS, PRECT and PSL; E3SM and CESM-SMYLE |
 | `2a_lnd_regional_leadtime_skill.ipynb` | Regional Skill | Regional ACC and nRMSE versus lead for TWS, H2OSNO and H2OSOI (from 1a_lnd) |
 | `2a_ocn_regional_leadtime_skill.ipynb` | Regional Skill | Regional ACC and nRMSE versus lead for SST, SSS and OHC700 (from 1a_ocn); CESM-SMYLE for SST |
 | `2a_ice_regional_leadtime_skill.ipynb` | Regional Skill | Arctic and Antarctic ACC and nRMSE versus lead for sea-ice concentration (from 1a_ice) |
+| `2b_atm_regional_probabilistic_skill.ipynb` | Regional Probabilistic Skill | Regional curves and paired source differences for TREFHT, TS, PRECT and PSL (from 1d_atm) |
+| `2b_lnd_regional_probabilistic_skill.ipynb` | Regional Probabilistic Skill | The same for TWS, H2OSNO and H2OSOI (from 1d_lnd) |
+| `2b_ocn_regional_probabilistic_skill.ipynb` | Regional Probabilistic Skill | The same for SST, SSS and OHC700 (from 1d_ocn) |
+| `2b_ice_regional_probabilistic_skill.ipynb` | Regional Probabilistic Skill | The same for Arctic or Antarctic sea-ice concentration (from 1d_ice) |
 | `3a_sst_skill_ts.ipynb` | Ocean Skill | SST index skill time series (E3SM, CESM-SMYLE, NMME) |
 | `3b_sst_telecon.ipynb` | Teleconnections | Sea surface temperature teleconnection diagnostics |
 | `4a_eli_skill_ts.ipynb` | Tropical Pacific | Equatorial Longitude Index (ELI) skill time series |

@@ -9,7 +9,7 @@
 # Stage A: 1a (lnd), 4a, 7a at once; 1a (atm/ocn/ice), 3a, 5a, 6a after
 #          stage 0, because they read the benchmark it writes
 # Stage B (after stage A):    1b, 1d, 2a, 3b, 4b + 4c, 5b, 6b, 7b
-# Stage C (after 1b):         1c
+# Stage C: 1c after 1b; 2b after 1d
 # Stage D (after all):        8 (gallery page)
 # Later stages use afterany, so one failed run does not hold back the others;
 # a run whose inputs are missing fails with its own message.
@@ -99,10 +99,10 @@ after_a="$(IFS=:; echo "${stage_a[*]}")"
 list b_1b < <(each "$J/1b_atm_leadtime_rmse_skill_map.ipynb field=" ${ATM_FIELDS}
               each "$J/1b_ocn_leadtime_rmse_skill_map.ipynb field=" ${OCN_FIELDS}
               each "$J/1b_lnd_leadtime_rmse_skill_map.ipynb field=" ${LND_FIELDS})
-list b_1d < <(each "$J/1d_atm_leadtime_prob_skill.ipynb field=" ${ATM_FIELDS}
-              each "$J/1d_ocn_leadtime_prob_skill.ipynb field=" ${OCN_FIELDS}
-              each "$J/1d_lnd_leadtime_prob_skill.ipynb field=" ${LND_FIELDS}
-              each "$J/1d_ice_leadtime_prob_skill.ipynb field=SIC HEMISPHERE=" NH SH)
+list b_1d < <(each "$J/1d_atm_leadtime_prob_skill_map.ipynb field=" ${ATM_FIELDS}
+              each "$J/1d_ocn_leadtime_prob_skill_map.ipynb field=" ${OCN_FIELDS}
+              each "$J/1d_lnd_leadtime_prob_skill_map.ipynb field=" ${LND_FIELDS}
+              each "$J/1d_ice_leadtime_prob_skill_map.ipynb field=SIC HEMISPHERE=" NH SH)
 list b_2a < <(each "$J/2a_atm_regional_leadtime_skill.ipynb FIELD=" ${ATM_FIELDS}
               each "$J/2a_ocn_regional_leadtime_skill.ipynb FIELD=" ${OCN_FIELDS}
               each "$J/2a_lnd_regional_leadtime_skill.ipynb FIELD=" ${LND_FIELDS}
@@ -119,7 +119,7 @@ list b_7b < <(echo "$J/7b_tc_leadtime_analysis.ipynb OVERWRITE_OUTPUT=False")
 
 stage_b=()
 b_1b="$(submit b_1b 5 08:00:00 "${after_a}")"; stage_b+=("${b_1b}")
-stage_b+=("$(submit b_1d 12 04:00:00 "${after_a}")")
+b_1d="$(submit b_1d 12 04:00:00 "${after_a}")"; stage_b+=("${b_1d}")
 stage_b+=("$(submit b_2a 4 08:00:00 "${after_a}")")
 stage_b+=("$(submit b_3b 4 08:00:00 "${after_a}")")
 stage_b+=("$(submit b_4bc 4 08:00:00 "${after_a}")")
@@ -132,13 +132,18 @@ list c_1c < <(each "$J/1c_atm_leadtime_rmse_compare.ipynb field=" ${ATM_FIELDS}
               each "$J/1c_ocn_leadtime_rmse_compare.ipynb field=" ${OCN_FIELDS}
               each "$J/1c_lnd_leadtime_rmse_compare.ipynb field=" ${LND_FIELDS})
 c_1c="$(submit c_1c 5 08:00:00 "${b_1b}")"
+list c_2b < <(each "$J/2b_atm_regional_probabilistic_skill.ipynb FIELD=" ${ATM_FIELDS}
+              each "$J/2b_ocn_regional_probabilistic_skill.ipynb FIELD=" ${OCN_FIELDS}
+              each "$J/2b_lnd_regional_probabilistic_skill.ipynb FIELD=" ${LND_FIELDS}
+              each "$J/2b_ice_regional_probabilistic_skill.ipynb FIELD=SIC HEMISPHERE=" NH SH)
+c_2b="$(submit c_2b 4 04:00:00 "${b_1d}")"
 
 list d_viewer < <(echo "$J/8_run_viewer_webpage.ipynb")
-all_jobs="$(IFS=:; echo "${stage_a[*]}:${stage_b[*]}:${c_1c}")"
+all_jobs="$(IFS=:; echo "${stage_a[*]}:${stage_b[*]}:${c_1c}:${c_2b}")"
 d_viewer="$(submit d_viewer 1 01:00:00 "${all_jobs}")"
 
 echo "Run lists, executed notebooks and logs: ${RUN_ROOT}"
 echo "Stage A: ${stage_a[*]}"
 echo "Stage B: ${stage_b[*]}"
-echo "Stage C: ${c_1c}   Stage D: ${d_viewer}"
+echo "Stage C: ${c_1c} ${c_2b}   Stage D: ${d_viewer}"
 echo "Runs: $(cat "${RUN_ROOT}"/lists/*.txt | grep -cv '^\s*$')"

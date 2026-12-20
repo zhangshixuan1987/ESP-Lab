@@ -68,12 +68,14 @@ reason.
 
 # Probabilistic skill (1d) Slurm job
 
-`run_1d_prob_skill.slurm` runs the four `1d_*_leadtime_prob_skill` notebooks for
+`run_1d_prob_skill.slurm` runs the four `1d_*_leadtime_prob_skill_map` notebooks for
 every field on one CPU node: each `realm:field[:hemisphere]` is its own kernel,
 run in parallel with `scripts/execute_notebook.py`, which overrides the notebook's
 "change one line" settings (`--set field=PSL --set HEMISPHERE=SH`) without editing
 it. Run `1a` for each field first. Gallery updates from the parallel runs are
 serialized by a lock on `figures.json`, and the page is rebuilt once at the end.
+Run the matching `2b` notebooks afterward for regional curves and paired source
+differences, or use the all-workflows launcher below to schedule both stages.
 
 ```bash
 cd /path/to/ESP-Lab
@@ -116,7 +118,7 @@ ACCOUNT=<allocation> bash scripts/slurm/submit_all_workflows.sh
 |---|---|---|
 | A | `0`, `1a` (atm/ocn/lnd/ice), `3a`, `4a`, `5a`, `6a`, `7a` | — |
 | B | `1b`, `1d`, `2a`, `3b`, `4b` + `4c`, `5b`, `6b`, `7b` | stage A |
-| C | `1c` | `1b` |
+| C | `1c`, `2b` | `1b` for `1c`; `1d` for `2b` |
 | D | `8` (gallery page) | everything |
 
 Later stages use `afterany`, so a failed run does not hold back the rest. `3b`

@@ -10,7 +10,7 @@ without editing the committed notebook. The executed copy is written to
 
 Example::
 
-    python scripts/execute_notebook.py jupyter/1d_atm_leadtime_prob_skill.ipynb \\
+    python scripts/execute_notebook.py jupyter/1d_atm_leadtime_prob_skill_map.ipynb \\
         --set field=PSL --output $SCRATCH/1d_atm_PSL.ipynb
 """
 

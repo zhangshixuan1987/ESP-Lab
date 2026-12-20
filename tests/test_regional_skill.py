@@ -1,5 +1,6 @@
 """2a regional skill: input selection by content, figure layout, sea-ice mask."""
 
+import ast
 import json
 from pathlib import Path
 
@@ -10,11 +11,28 @@ import pytest
 import xarray as xr
 
 from esp_lab.plot_styles import FORECAST_SYSTEM_STYLES
-from workflows.leadtime_skill import regional_skill as rs
+from workflows.leadtime_skill import regional_nrmse as rs
 from workflows.leadtime_skill.monthly_skill import produce_monthly_skill_cache
 from workflows.leadtime_skill.regional_acc import regional_acc, regional_skill_metrics
 
 NOTEBOOKS = Path(__file__).resolve().parents[1] / "jupyter"
+
+
+def _settings_assignments(source):
+    return {
+        target.id: node.value
+        for node in ast.parse(source).body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+
+def _notebook_setting(realm, name):
+    notebook = NOTEBOOKS / f"2a_{realm}_regional_leadtime_skill.ipynb"
+    cells = json.loads(notebook.read_text())["cells"]
+    source = next("".join(cell["source"]) for cell in cells if "REGIONS = {\n" in cell["source"])
+    return ast.literal_eval(_settings_assignments(source)[name])
 
 
 def _skill(leads, *, value=0.5, **attrs):
@@ -61,14 +79,14 @@ def test_season_labels_follow_lead_centre_month():
 
 
 def test_regional_figure_layout_and_colours():
-    regions = {"global": rs.REGIONS["global"]}
+    regions = {"global": _notebook_setting("atm", "REGIONS")["global"]}
     systems = ("E3SMv3-FOSIRL", "E3SMv3-Reanalysis", "CESM-SMYLE")
     seasonal = {(s, m): regional_skill_metrics(_skill([3, 6, 9, 12, 15, 18, 21, 24]), regions)
                 for s in systems for m in (5, 11)}
     monthly = {(s, m): regional_skill_metrics(_skill(list(range(1, 25))), regions)
                for s in systems for m in (5, 11)}
     fig = rs.plot_regional_skill(seasonal, monthly, region="global", title="t\nForecasts started 1980–2018",
-                                 init_months=(5, 11))
+                                 init_months=(5, 11), settings=_notebook_setting("atm", "FIGURE_SETTINGS"))
     axes = np.asarray(fig.axes).reshape(3, 2)
     assert [axes[0, 0].get_title(), axes[0, 1].get_title()] == ["ACC", "nRMSE"]
     assert axes[0, 0].get_title(loc="left") == "(a) MAY init"
@@ -90,11 +108,92 @@ def test_sea_ice_mask_blanks_weak_observed_variability():
 @pytest.mark.parametrize("realm,field", [("atm", "TREFHT"), ("lnd", "TWS"), ("ocn", "SST"), ("ice", "SIC")])
 def test_component_notebooks_use_shared_driver(realm, field):
     notebook = NOTEBOOKS / f"2a_{realm}_regional_leadtime_skill.ipynb"
-    source = "\n".join("".join(cell["source"]) for cell in json.loads(notebook.read_text())["cells"])
+    source = "\n".join(
+        "".join(cell["source"]) for cell in json.loads(notebook.read_text())["cells"] if cell["cell_type"] == "code"
+    )
     assert f"FIELD = '{field}'" in source
-    assert "regional_skill.run_regional_skill(" in source
+    assert "regional_nrmse.run_regional_skill(" in source
+    assert "region_definitions=REGIONS" in source
+    assert "figure_settings=FIGURE_SETTINGS" in source
     assert f"REALM = '{realm}'" in source
     assert not (NOTEBOOKS / "2a_regional_acc_skill_ts.ipynb").exists()
+
+    assignments = _settings_assignments(source)
+    notebook_regions = ast.literal_eval(assignments["REGIONS"])
+    selections = {
+        "atm": ("ALL_REGIONS",),
+        "lnd": ("LND_REGIONS", "SNOW_REGIONS"),
+        "ocn": ("OCN_REGIONS",),
+        "ice": ("ICE_REGIONS",),
+    }[realm]
+    for selection in selections:
+        assert set(ast.literal_eval(assignments[selection])) <= set(notebook_regions)
+
+
+def test_driver_uses_notebook_regions_and_figure_settings(tmp_path, monkeypatch):
+    lat, lon, leads = [-60.0, 0.0, 60.0], [0.0, 120.0, 240.0], [3]
+    corr = np.broadcast_to(np.array([0.2, 0.5, 0.9])[None, None, :], (1, 3, 3))
+    skill = xr.Dataset(
+        {
+            "corr": (("L", "lat", "lon"), corr),
+            "rmse": (("L", "lat", "lon"), np.ones((1, 3, 3))),
+            "sig_obs": (("L", "lat", "lon"), np.full((1, 3, 3), 5.0)),
+        },
+        coords={"L": leads, "lat": lat, "lon": lon},
+    )
+    seasonal_path, monthly_path = tmp_path / "seasonal.nc", tmp_path / "monthly.nc"
+    skill.to_netcdf(seasonal_path)
+    monthly = xr.Dataset(
+        {
+            "corr": (("L", "lat", "lon"), np.broadcast_to(corr[0], (24, 3, 3))),
+            "rmse": (("L", "lat", "lon"), np.ones((24, 3, 3))),
+            "sig_obs": (("L", "lat", "lon"), np.full((24, 3, 3), 5.0)),
+        },
+        coords={"L": np.arange(1, 25), "lat": lat, "lon": lon},
+    )
+    monthly.to_netcdf(monthly_path)
+    monkeypatch.setattr(rs, "select_seasonal_skill_file", lambda *_args: seasonal_path)
+    monkeypatch.setattr(rs, "select_monthly_skill_file", lambda *_args: monthly_path)
+
+    custom_regions = {
+        "first_meridian": {
+            "bounds": (0.0, 0.0, -90.0, 90.0), "mask": None, "label": "First meridian",
+        },
+    }
+    saved = []
+    results = []
+    original_metrics = rs.regional_skill_metrics
+
+    def record_metrics(data, regions):
+        result = original_metrics(data, regions)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(rs, "regional_skill_metrics", record_metrics)
+
+    def save(fig, path, **_kwargs):
+        saved.append((fig, path))
+
+    rs.run_regional_skill(
+        realm="atm",
+        fields={"X": {"label": "test field", "regions": ("first_meridian",)}},
+        systems={"Model": "model"},
+        diag_root=tmp_path,
+        figure_dir=tmp_path,
+        save_figure=save,
+        monthly_builder=None,
+        init_months=(5, 11),
+        cache_mode="require",
+        region_definitions=custom_regions,
+        figure_settings={**_notebook_setting("atm", "FIGURE_SETTINGS"), "fig_width": 7.0, "line_width": 3.4},
+        show=False,
+    )
+
+    assert results[0]["corr"].sel(region="first_meridian", L=3).item() == pytest.approx(0.2)
+    assert len(saved) == 1
+    fig, _ = saved[0]
+    assert fig.get_size_inches()[0] == pytest.approx(7.0)
+    assert fig.axes[0].lines[0].get_linewidth() == pytest.approx(3.4)
 
 
 OCEAN_REGIONS = ('global_ocean', 'tropical_pacific', 'tropical_atlantic', 'tropical_indian',
@@ -104,11 +203,19 @@ LAND_REGIONS = ('global_land', 'tropical_land', 'nh_extratropical_land', 'north_
 
 
 def test_component_regions_keep_only_their_surface_and_use_wmo_bands():
-    assert all(rs.REGIONS[name]['mask'] == 'ocean' for name in OCEAN_REGIONS)
-    assert all(rs.REGIONS[name]['mask'] == 'land' for name in LAND_REGIONS)
-    assert rs.REGIONS['tropics']['bounds'][2:] == (-20.0, 20.0)
-    assert rs.REGIONS['nhex']['bounds'][2:] == (20.0, 90.0) and rs.REGIONS['shex']['bounds'][2:] == (-90.0, -20.0)
-    assert rs.REGIONS['southern_ocean']['bounds'][2:] == (-70.0, -50.0)
+    ocn = _notebook_setting("ocn", "REGIONS")
+    lnd = _notebook_setting("lnd", "REGIONS")
+    atm = _notebook_setting("atm", "REGIONS")
+    assert all(ocn[name]['mask'] == 'ocean' for name in OCEAN_REGIONS)
+    assert all(lnd[name]['mask'] == 'land' for name in LAND_REGIONS)
+    assert atm['tropics']['bounds'][2:] == (-20.0, 20.0)
+    assert atm['nhex']['bounds'][2:] == (20.0, 90.0) and atm['shex']['bounds'][2:] == (-90.0, -20.0)
+    assert ocn['southern_ocean']['bounds'][2:] == (-70.0, -50.0)
+
+
+def test_plot_requires_complete_figure_settings():
+    with pytest.raises(KeyError, match="font_size"):
+        rs.plot_regional_skill({}, {}, region="global", title="Skill", init_months=(5,), settings={})
 
 
 def test_component_notebooks_choose_fitting_regions():
@@ -321,8 +428,6 @@ def test_monthly_skill_path_names_the_years_climatology_and_leads(tmp_path):
 
 
 def test_select_monthly_skill_file_rejects_ambiguous_matches(tmp_path):
-    from workflows.leadtime_skill import regional_skill
-
     def write(name, clim):
         xr.Dataset({"corr": ("L", np.zeros(24))}, attrs={
             "frequency": "monthly", "initialization_month": 5,
@@ -332,10 +437,10 @@ def test_select_monthly_skill_file_rejects_ambiguous_matches(tmp_path):
         }).to_netcdf(tmp_path / name)
 
     write("a.nc", (1981, 2010))
-    assert regional_skill.select_monthly_skill_file(tmp_path, 5, (1980, 2018)) == tmp_path / "a.nc"
+    assert rs.select_monthly_skill_file(tmp_path, 5, (1980, 2018)) == tmp_path / "a.nc"
     write("b.nc", (1991, 2010))
     with pytest.raises(ValueError, match="Several monthly skill files"):
-        regional_skill.select_monthly_skill_file(tmp_path, 5, (1980, 2018))
-    assert regional_skill.select_monthly_skill_file(
+        rs.select_monthly_skill_file(tmp_path, 5, (1980, 2018))
+    assert rs.select_monthly_skill_file(
         tmp_path, 5, (1980, 2018), climatology_years=(1991, 2010)
     ) == tmp_path / "b.nc"

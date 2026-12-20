@@ -1,4 +1,4 @@
-"""Seasonal probabilistic skill (1d notebooks): inputs, per-year score caches, area summaries.
+"""Seasonal probabilistic skill: per-year score caches (1d) and regional summaries (2b).
 
 The forecasts are the member-resolved seasonal anomalies the 1a notebooks
 already cache (``<source>/leadtime_acc/prepared_skill/<realm>/<FIELD>``; land
@@ -15,7 +15,8 @@ Per source and start month the per-year scores of
 
 with the input files, their data identities and the method settings in the
 attributes; a cache whose attributes no longer match is rebuilt in place.
-Maps, area scores and bootstraps are formed from these files in the notebook.
+The 1d notebooks produce the scores and skill maps; 2b reads the scores for
+regional curves and paired differences without reopening the 1a inputs.
 """
 
 from __future__ import annotations
@@ -234,6 +235,53 @@ def _is_current(path: Path, expected: Mapping[str, str]) -> bool:
         return False
 
 
+def _cache_years(
+    years: tuple[int, int], init_years: Sequence[int] | None,
+) -> tuple[tuple[int, int], list[int] | None]:
+    if init_years is None:
+        return years, None
+    selected = sorted({int(year) for year in init_years})
+    if not selected:
+        raise ValueError("A probabilistic skill cache needs at least one start year.")
+    span = (selected[0], selected[-1])
+    return span, None if len(selected) == span[1] - span[0] + 1 else selected
+
+
+def load_probabilistic_skill(
+    output_root: str | Path, tag: str, realm: str, field: str, init_month: int, *,
+    years: tuple[int, int], climatology_years: tuple[int, int], grid: str, detrend: bool,
+    min_years: int, init_years: Sequence[int] | None = None, lat_min_abs: float | None = None,
+    member_subsets: tuple[int, int] | None = None, obs_product: str | None = None,
+) -> xr.Dataset:
+    """Read the exact 1d score cache for these settings without locating or rebuilding its inputs."""
+    years, sparse_years = _cache_years(years, init_years)
+    path = probabilistic_skill_path(
+        output_root, tag, realm, field, init_month, years=years, climatology_years=climatology_years,
+        grid=grid, detrend=detrend, member_subsets=member_subsets,
+        n_years=None if sparse_years is None else len(sparse_years),
+    )
+    run_first = f"Run 1d_{realm} for {field} with matching score settings first."
+    if not path.is_file():
+        raise FileNotFoundError(f"Probabilistic skill cache not found: {path}. {run_first}")
+    expected = {
+        "probabilistic_skill_version": PROB_SKILL_VERSION,
+        "min_years": str(min_years),
+        "lat_min_abs": str(lat_min_abs) if lat_min_abs is not None else "none",
+        "initialization_years": None if sparse_years is None else ",".join(map(str, sparse_years)),
+        "member_subsets": f"{member_subsets[0]}x{member_subsets[1]}_seed0" if member_subsets else "none",
+    }
+    with xr.open_dataset(path) as ds:
+        mismatched = [
+            f"{key} (expected {value!r}, found {ds.attrs.get(key)!r})"
+            for key, value in expected.items() if ds.attrs.get(key) != value
+        ]
+        if obs_product and not ds.attrs.get("observation_input", "").startswith(f"{obs_product}_"):
+            mismatched.append(f"observation_input (expected product {obs_product!r})")
+        if mismatched:
+            raise ValueError(f"Incompatible probabilistic skill cache: {path}. {', '.join(mismatched)}. {run_first}")
+        return ds.load()
+
+
 def produce_probabilistic_skill(
     *, tag: str, realm: str, field: str, init_month: int, years: tuple[int, int],
     climatology_years: tuple[int, int], grid: str, input_roots: Sequence[str | Path],
@@ -256,14 +304,9 @@ def produce_probabilistic_skill(
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     subsets = (int(member_subset_size), int(n_member_subsets)) if member_subset_size else None
-    years = (int(years[0]), int(years[1]))
-    if init_years is not None:
-        init_years = sorted({int(y) for y in init_years})
-        if not init_years:
-            raise ValueError(f"No start years for {tag} init{int(init_month):02d}")
-        years = (init_years[0], init_years[-1])
-        if init_years == list(range(years[0], years[1] + 1)):
-            init_years = None  # contiguous: the regular cache identity
+    if init_years is not None and not len(init_years):
+        raise ValueError(f"No start years for {tag} init{int(init_month):02d}")
+    years, init_years = _cache_years((int(years[0]), int(years[1])), init_years)
     climatology_years = (int(climatology_years[0]), int(climatology_years[1]))
     model_path = find_model_input(input_roots, tag, realm, field, init_month, years=years,
                                   climatology_years=climatology_years, grid=grid, init_years=init_years)
@@ -333,7 +376,7 @@ def area_weights(template: xr.DataArray) -> xr.DataArray:
 
 
 def region_keep(template: xr.DataArray, spec: Mapping[str, object], land_mask: xr.DataArray | None = None):
-    """Boolean (lat, lon) mask of a region from :data:`workflows.leadtime_skill.regional_skill.REGIONS`."""
+    """Boolean (lat, lon) mask for the caller's region bounds and surface mask."""
     keep = _region_mask(template, spec["bounds"])
     if spec.get("mask") in {"land", "ocean"}:
         if land_mask is None:

@@ -57,7 +57,7 @@ The refactored `1a_*`, `1b_*`, and `1c_*` families separate ACC, anomaly-based R
 
 Fields without a CESM-SMYLE benchmark (ocean `SSS` and `OHC700`, and all land fields) show the E3SM cases only. Every `1a` and `1b` notebook also draws a **case-difference** figure: each E3SM experiment minus a selected control case (`ACC_DIFFERENCE_CONTROL` / `RMSE_DIFFERENCE_CONTROL`, default `E3SM-Reanalysis`).
 
-The `1d_*` notebooks score the ensemble *distribution* rather than its mean. They read the member-resolved anomalies and observations that `1a` already caches (run `1a` for a field first), keep the `1a` fixed drift and linear detrending (the ensemble-mean ACC matches `1a`), and use leave-one-year-out rank terciles and fair (ensemble-size corrected) scores so 10-member E3SM and 20-member CESM-SMYLE compare fairly. Their maps, case differences and regional curves use the `1a` and `2a` layouts.
+The `1d_*_map` notebooks score the ensemble *distribution* rather than its mean. They read the member-resolved anomalies and observations that `1a` already caches (run `1a` for a field first), keep the `1a` fixed drift and linear detrending (the ensemble-mean ACC matches `1a`), and use leave-one-year-out rank terciles and fair (ensemble-size corrected) scores so 10-member E3SM and 20-member CESM-SMYLE compare fairly. Run `2b` after `1d` to plot regional curves and paired source differences from the existing per-start-year score caches. Both `2a` and `2b` take the regions and figure settings from the notebook.
 
 | Notebook | Focus Area | Description |
 |---|---|---|
@@ -71,14 +71,18 @@ The `1d_*` notebooks score the ensemble *distribution* rather than its mean. The
 | [`1c_atm_leadtime_rmse_compare.ipynb`](jupyter/1c_atm_leadtime_rmse_compare.ipynb) | Model Comparison | Direct (bias-inclusive) RMSE and significance-tested model differences (atmosphere) |
 | [`1c_ocn_leadtime_rmse_compare.ipynb`](jupyter/1c_ocn_leadtime_rmse_compare.ipynb) | Model Comparison | Direct (bias-inclusive) RMSE and significance-tested model differences (ocean: SST, SSS, OHC700) |
 | [`1c_lnd_leadtime_rmse_compare.ipynb`](jupyter/1c_lnd_leadtime_rmse_compare.ipynb) | Model Comparison | Direct-RMSE comparison between E3SM land cases, global and CONUS (absolute-value reference required; skipped for TWS) |
-| [`1d_atm_leadtime_prob_skill.ipynb`](jupyter/1d_atm_leadtime_prob_skill.ipynb) | Probabilistic Skill | Ensemble probabilistic skill (tercile RPSS, CRPSS, ROCSS, spread/RMSE), rank histograms, reliability diagrams, regional curves and paired source differences (atmosphere; E3SM and CESM-SMYLE) |
-| [`1d_ocn_leadtime_prob_skill.ipynb`](jupyter/1d_ocn_leadtime_prob_skill.ipynb) | Probabilistic Skill | The same for SST, SSS and OHC700 (CESM-SMYLE for SST) |
-| [`1d_lnd_leadtime_prob_skill.ipynb`](jupyter/1d_lnd_leadtime_prob_skill.ipynb) | Probabilistic Skill | The same for H2OSNO, H2OSOI and TWS, with a CONUS RPSS zoom |
-| [`1d_ice_leadtime_prob_skill.ipynb`](jupyter/1d_ice_leadtime_prob_skill.ipynb) | Probabilistic Skill | The same for sea-ice concentration on Arctic and Antarctic polar caps |
+| [`1d_atm_leadtime_prob_skill_map.ipynb`](jupyter/1d_atm_leadtime_prob_skill_map.ipynb) | Probabilistic Skill Maps | Per-year ensemble scores, maps (tercile RPSS, CRPSS, ROCSS, spread/RMSE), rank histograms and reliability diagrams (atmosphere; E3SM and CESM-SMYLE) |
+| [`1d_ocn_leadtime_prob_skill_map.ipynb`](jupyter/1d_ocn_leadtime_prob_skill_map.ipynb) | Probabilistic Skill Maps | The same for SST, SSS and OHC700 (CESM-SMYLE for SST) |
+| [`1d_lnd_leadtime_prob_skill_map.ipynb`](jupyter/1d_lnd_leadtime_prob_skill_map.ipynb) | Probabilistic Skill Maps | The same for H2OSNO, H2OSOI and TWS, with a CONUS RPSS zoom |
+| [`1d_ice_leadtime_prob_skill_map.ipynb`](jupyter/1d_ice_leadtime_prob_skill_map.ipynb) | Probabilistic Skill Maps | The same for sea-ice concentration on Arctic and Antarctic polar caps |
 | [`2a_atm_regional_leadtime_skill.ipynb`](jupyter/2a_atm_regional_leadtime_skill.ipynb) | Regional Skill | Regional ACC and nRMSE versus lead (seasonal rows from 1a_atm, monthly ALL-init row) for TREFHT, TS, PRECT and PSL; E3SM and CESM-SMYLE |
 | [`2a_lnd_regional_leadtime_skill.ipynb`](jupyter/2a_lnd_regional_leadtime_skill.ipynb) | Regional Skill | Regional ACC and nRMSE versus lead for TWS, H2OSNO and H2OSOI (from 1a_lnd) |
 | [`2a_ocn_regional_leadtime_skill.ipynb`](jupyter/2a_ocn_regional_leadtime_skill.ipynb) | Regional Skill | Regional ACC and nRMSE versus lead for SST, SSS and OHC700 (from 1a_ocn); CESM-SMYLE for SST |
 | [`2a_ice_regional_leadtime_skill.ipynb`](jupyter/2a_ice_regional_leadtime_skill.ipynb) | Regional Skill | Arctic and Antarctic ACC and nRMSE versus lead for sea-ice concentration (from 1a_ice) |
+| [`2b_atm_regional_probabilistic_skill.ipynb`](jupyter/2b_atm_regional_probabilistic_skill.ipynb) | Regional Probabilistic Skill | Regional curves and paired source differences for TREFHT, TS, PRECT and PSL (from 1d_atm) |
+| [`2b_lnd_regional_probabilistic_skill.ipynb`](jupyter/2b_lnd_regional_probabilistic_skill.ipynb) | Regional Probabilistic Skill | The same for TWS, H2OSNO and H2OSOI (from 1d_lnd) |
+| [`2b_ocn_regional_probabilistic_skill.ipynb`](jupyter/2b_ocn_regional_probabilistic_skill.ipynb) | Regional Probabilistic Skill | The same for SST, SSS and OHC700 (from 1d_ocn) |
+| [`2b_ice_regional_probabilistic_skill.ipynb`](jupyter/2b_ice_regional_probabilistic_skill.ipynb) | Regional Probabilistic Skill | The same for Arctic or Antarctic sea-ice concentration (from 1d_ice) |
 | [`3a_sst_skill_ts.ipynb`](jupyter/3a_sst_skill_ts.ipynb) | Ocean Skill | SST index skill time series (E3SM, CESM-SMYLE), plus an NMME comparison over 1982–2010 |
 | [`3b_sst_telecon.ipynb`](jupyter/3b_sst_telecon.ipynb) | Teleconnections | Sea surface temperature teleconnection diagnostics |
 | [`4a_eli_skill_ts.ipynb`](jupyter/4a_eli_skill_ts.ipynb) | Tropical Pacific | Equatorial Longitude Index (ELI) skill time series, plus an NMME comparison over 1982–2010 |

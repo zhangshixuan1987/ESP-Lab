@@ -1,10 +1,11 @@
-"""Regional skill-vs-lead figures (2a_atm / 2a_lnd / 2a_ocn / 2a_ice).
+"""Regional deterministic skill-vs-lead figures (2a_atm / 2a_lnd / 2a_ocn / 2a_ice).
 
 Each curve is the area-weighted regional mean of a gridded skill map from the
 1a notebooks (ACC and nRMSE), not the skill of a regionally averaged index.
 Rows: one per start month (3-month means at each lead season) plus an
 "ALL init average" row of monthly-mean skill. Layout and line styles follow
 the 3a/4a/5a skill figures.
+The calling notebook supplies the region definitions and figure settings.
 
 Skill files are chosen by what they contain, never by modification time:
 detrended, full record (no "overlap" subsets), latest verification end year;
@@ -29,60 +30,6 @@ from workflows.leadtime_skill.regional_acc import regional_skill_metrics
 _MONTH_LETTERS = "JFMAMJJASOND"
 _YEAR_SPAN = re.compile(r"_y(\d{4})-(\d{4})")
 _TRUE = {1, "1", "true", "True", True}
-
-# Bounds are (west, east, south, north); longitudes may wrap (west > east).
-# Tropics/extratropics split at 20 degrees as in the WMO standard verification
-# of long-range forecasts. Ocean and land regions keep only ocean or land cells.
-REGIONS: dict[str, dict[str, object]] = {
-    # --- atmosphere (fields defined everywhere) ---
-    "global": {"bounds": (0.0, 360.0, -90.0, 90.0), "mask": None, "label": "Global"},
-    "land": {"bounds": (0.0, 360.0, -90.0, 90.0), "mask": "land", "label": "Land"},
-    "ocean": {"bounds": (0.0, 360.0, -90.0, 90.0), "mask": "ocean", "label": "Ocean"},
-    "tropics": {"bounds": (0.0, 360.0, -20.0, 20.0), "mask": None, "label": "Tropics (20°S–20°N)"},
-    "nhex": {"bounds": (0.0, 360.0, 20.0, 90.0), "mask": None, "label": "NH Extratropics (20–90°N)"},
-    "shex": {"bounds": (0.0, 360.0, -90.0, -20.0), "mask": None, "label": "SH Extratropics (20–90°S)"},
-    # Broad diagnostic boxes; use AR6 polygons for formal continental claims.
-    "na_box": {"bounds": (-170.0, -50.0, 20.0, 75.0), "mask": None, "label": "North America"},
-    "eurasia_box": {"bounds": (-10.0, 180.0, 20.0, 75.0), "mask": None, "label": "Eurasia"},
-    "conus": {"bounds": (-124.78, -66.92, 24.7, 49.4), "mask": None, "label": "CONUS"},
-    # --- ocean basins (ocean cells only) ---
-    "global_ocean": {"bounds": (0.0, 360.0, -90.0, 90.0), "mask": "ocean", "label": "Global ocean"},
-    "tropical_pacific": {"bounds": (120.0, 290.0, -20.0, 20.0), "mask": "ocean", "label": "Tropical Pacific"},
-    "tropical_atlantic": {"bounds": (-70.0, 20.0, -20.0, 20.0), "mask": "ocean", "label": "Tropical Atlantic"},
-    "tropical_indian": {"bounds": (40.0, 120.0, -20.0, 20.0), "mask": "ocean", "label": "Tropical Indian Ocean"},
-    "north_pacific": {"bounds": (120.0, 250.0, 20.0, 65.0), "mask": "ocean", "label": "North Pacific"},
-    "north_atlantic": {"bounds": (-80.0, 0.0, 20.0, 65.0), "mask": "ocean", "label": "North Atlantic"},
-    # Subpolar gyre: the best-documented source of decadal skill.
-    "subpolar_north_atlantic": {"bounds": (-60.0, -10.0, 45.0, 65.0), "mask": "ocean",
-                                "label": "Subpolar North Atlantic"},
-    # North of the Antarctic shelf and most sea ice (HadISST holds SST at freezing there).
-    "southern_ocean": {"bounds": (0.0, 360.0, -70.0, -50.0), "mask": "ocean", "label": "Southern Ocean (50–70°S)"},
-    # --- land (land cells only) ---
-    "global_land": {"bounds": (0.0, 360.0, -90.0, 90.0), "mask": "land", "label": "Global land"},
-    "tropical_land": {"bounds": (0.0, 360.0, -20.0, 20.0), "mask": "land", "label": "Tropical land (20°S–20°N)"},
-    "nh_extratropical_land": {"bounds": (0.0, 360.0, 20.0, 90.0), "mask": "land",
-                              "label": "NH extratropical land (20–90°N)"},
-    "north_america_land": {"bounds": (-170.0, -50.0, 15.0, 75.0), "mask": "land", "label": "North America"},
-    "conus_land": {"bounds": (-124.78, -66.92, 24.7, 49.4), "mask": "land", "label": "CONUS"},
-    "south_america": {"bounds": (-85.0, -30.0, -60.0, 15.0), "mask": "land", "label": "South America"},
-    "europe": {"bounds": (-10.0, 40.0, 35.0, 72.0), "mask": "land", "label": "Europe"},
-    "asia": {"bounds": (40.0, 180.0, 5.0, 75.0), "mask": "land", "label": "Asia"},
-    "eurasia_land": {"bounds": (-10.0, 180.0, 20.0, 75.0), "mask": "land", "label": "Eurasia"},
-    "africa": {"bounds": (-18.0, 52.0, -35.0, 37.0), "mask": "land", "label": "Africa"},
-    "australia": {"bounds": (110.0, 155.0, -45.0, -10.0), "mask": "land", "label": "Australia"},
-    # --- sea ice: polar caps used by 1a_ice (poleward of 50 degrees) ---
-    "arctic": {"bounds": (0.0, 360.0, 50.0, 90.0), "mask": None, "label": "Arctic (50–90°N)"},
-    "antarctic": {"bounds": (0.0, 360.0, -90.0, -50.0), "mask": None, "label": "Antarctic (50–90°S)"},
-}
-
-FIGURE_SETTINGS = {
-    "font_size": 12, "line_width": 1.6, "marker_size": 5.0, "fig_width": 13.0,
-    "row_height": 2.5, "top_inches": 0.45, "bottom_inches": 0.55, "legend_inches": 0.3,
-    "acc_ylim": (-0.2, 1.0), "acc_reference": 0.0, "nrmse_reference": 1.0,
-    "max_seasonal_lead": 21, "monthly_label": "ALL init average (monthly)",
-    "init_labels": {2: "FEB init", 5: "MAY init", 8: "AUG init", 11: "NOV init"},
-}
-
 
 # ---------------------------------------------------------------------------
 # Choosing skill files by content
@@ -185,22 +132,22 @@ def plot_regional_skill(
     region: str,
     title: str,
     init_months: Sequence[int],
-    settings: Mapping[str, object] = FIGURE_SETTINGS,
+    settings: Mapping[str, object],
 ):
     """ACC | nRMSE skill-vs-lead figure for one region.
 
     ``seasonal``/``monthly`` map (system label, start month) to regional
     metrics with ``corr``/``rmse`` along ``L`` and ``region``. Markers are all
     filled: a regional mean of gridded skill carries no significance test.
+    ``settings`` is the complete figure configuration from the caller.
     """
-    s = dict(FIGURE_SETTINGS, **settings)
-    fontz = s["font_size"]
+    fontz = settings["font_size"]
     systems = [label for label in FORECAST_SYSTEM_ORDER if any(k[0] == label for k in seasonal)]
     systems += sorted({k[0] for k in seasonal} - set(systems))
     nrow = len(init_months) + 1
-    top = s["top_inches"] + 0.22 * title.count("\n")
-    height = nrow * s["row_height"] + top + s["bottom_inches"] + s["legend_inches"]
-    fig, axes = plt.subplots(nrow, 2, figsize=(s["fig_width"], height), squeeze=False)
+    top = settings["top_inches"] + 0.22 * title.count("\n")
+    height = nrow * settings["row_height"] + top + settings["bottom_inches"] + settings["legend_inches"]
+    fig, axes = plt.subplots(nrow, 2, figsize=(settings["fig_width"], height), squeeze=False)
 
     def curve(metrics, metric):
         return metrics[metric].sel(region=region)
@@ -210,14 +157,14 @@ def plot_regional_skill(
             np.asarray(curve(ds, metric).values, dtype=float).ravel()
             for ds in (*seasonal.values(), *monthly.values())
         ] or [np.array([np.nan])])
-        ylim = (_axis_range(values, s["acc_ylim"], cap=1.0) if metric == "corr"
+        ylim = (_axis_range(values, settings["acc_ylim"], cap=1.0) if metric == "corr"
                 else _axis_range(values, (0.8, 1.1)))
-        reference = s["acc_reference"] if metric == "corr" else s["nrmse_reference"]
+        reference = settings["acc_reference"] if metric == "corr" else settings["nrmse_reference"]
         for row in range(nrow):
             ax = axes[row, col]
             monthly_row = row == nrow - 1
             month = None if monthly_row else int(init_months[row])
-            label = s["monthly_label"] if monthly_row else s["init_labels"].get(month, f"{month:02d} init")
+            label = settings["monthly_label"] if monthly_row else settings["init_labels"].get(month, f"{month:02d} init")
             ax.set_title(f"({chr(97 + row * 2 + col)}) {label}", loc="left", fontsize=fontz)
             if row == 0:
                 ax.set_title("ACC" if metric == "corr" else "nRMSE", loc="center", fontsize=fontz)
@@ -234,14 +181,14 @@ def plot_regional_skill(
                     if (system, month) not in seasonal:
                         continue
                     data = curve(seasonal[(system, month)], metric)
-                    data = data.sel(L=[lead for lead in data["L"].values if lead <= s["max_seasonal_lead"]])
+                    data = data.sel(L=[lead for lead in data["L"].values if lead <= settings["max_seasonal_lead"]])
                     x = np.asarray(data["L"].values, dtype=float) - 2
                     if ticks is None:
                         # Lead L is the centre month of the season: init + L - 1 (May, L=3 -> Jul -> JJA).
                         ticks = [(int(lead) - 2, season_label((month + int(lead) - 2) % 12 + 1))
                                  for lead in data["L"].values]
                 ax.plot(x, data.values, color=style["color"], linestyle=style["linestyle"],
-                        linewidth=s["line_width"], marker=style["marker"], markersize=s["marker_size"],
+                        linewidth=settings["line_width"], marker=style["marker"], markersize=settings["marker_size"],
                         label=system)
             if monthly_row:
                 ax.set_xticks(np.arange(1, 25, 2))
@@ -271,7 +218,7 @@ def plot_regional_skill(
                ncol=max(1, len(labels)), fontsize=fontz * 0.8, frameon=False,
                handlelength=2.2, columnspacing=1.6)
     fig.suptitle(title, fontsize=fontz * 1.15, fontweight="bold", y=1.0 - 0.12 / height)
-    fig.tight_layout(rect=[0.02, (s["legend_inches"] + 0.1) / height, 0.99, 1.0 - top / height])
+    fig.tight_layout(rect=[0.02, (settings["legend_inches"] + 0.1) / height, 0.99, 1.0 - top / height])
     return fig
 
 
@@ -291,6 +238,8 @@ def run_regional_skill(
     *,
     realm: str,
     fields: Mapping[str, Mapping[str, object]],
+    region_definitions: Mapping[str, Mapping[str, object]],
+    figure_settings: Mapping[str, object],
     systems: Mapping[str, str],
     diag_root: str | Path,
     figure_dir: str | Path,
@@ -307,6 +256,11 @@ def run_regional_skill(
 
     ``fields[field]`` holds ``label``, ``regions`` and optionally ``smyle``
     (True when CESM-SMYLE skill exists for the field) and ``min_obs_std``.
+    ``region_definitions`` maps the selected names to their ``bounds``
+    (west, east, south, north), ``mask`` (land, ocean or None) and ``label``.
+    ``regions`` can override the field's selection; all selected names must
+    be defined by the caller. ``figure_settings`` is passed through to
+    :func:`plot_regional_skill` without defaults.
     ``systems`` maps display label to cache tag (E3SM only; CESM-SMYLE is added
     per field). Builders are called as ``builder(field=..., force_compute=...)``
     and must write monthly caches readable by :func:`select_monthly_skill_file`.
@@ -316,6 +270,7 @@ def run_regional_skill(
     diag_root, figure_dir = Path(diag_root), Path(figure_dir)
     written: list[Path] = []
     for field, setup in fields.items():
+        region_specs = {name: region_definitions[name] for name in (regions or setup["regions"])}
         sources = dict(systems)
         if setup.get("smyle"):
             sources["CESM-SMYLE"] = "CESM-SMYLE"
@@ -343,7 +298,6 @@ def run_regional_skill(
         for key in seasonal_files:
             print(f"{field} {key}: {seasonal_files[key].name} | {monthly_files[key].name}")
 
-        region_specs = {name: REGIONS[name] for name in (regions or setup["regions"])}
         seasonal = {key: regional_skill_metrics(_masked(xr.open_dataset(path).load(), setup.get("min_obs_std")),
                                                 region_specs)
                     for key, path in seasonal_files.items()}
@@ -359,7 +313,10 @@ def run_regional_skill(
             period += f" | verified {verified}"
         for region, spec in region_specs.items():
             title = f"{field} ({setup['label']}) — {spec['label']}\nForecasts started {period}"
-            fig = plot_regional_skill(seasonal, monthly, region=region, title=title, init_months=init_months)
+            fig = plot_regional_skill(
+                seasonal, monthly, region=region, title=title, init_months=init_months,
+                settings=figure_settings,
+            )
             path = figure_dir / f"fig_regional_acc_nrmse_{realm}_{field.lower()}_{region}.png"
             save_figure(
                 fig, path, mode="", metric="regional_acc_nrmse_skill",
@@ -382,6 +339,6 @@ def run_regional_skill(
 
 
 __all__ = [
-    "FIGURE_SETTINGS", "REGIONS", "plot_regional_skill", "run_regional_skill",
+    "plot_regional_skill", "run_regional_skill",
     "season_label", "select_monthly_skill_file", "select_seasonal_skill_file",
 ]

@@ -44,7 +44,7 @@ for run in ${RUNS}; do
   name="1d_${realm}_${field}${hemisphere:+_${hemisphere}}"
   sets=(--set "field=${field}")
   if [[ -n "${hemisphere}" ]]; then sets+=(--set "HEMISPHERE=${hemisphere}"); fi
-  "${PYTHON}" scripts/execute_notebook.py "jupyter/1d_${realm}_leadtime_prob_skill.ipynb" \
+  "${PYTHON}" scripts/execute_notebook.py "jupyter/1d_${realm}_leadtime_prob_skill_map.ipynb" \
     "${sets[@]}" --output "${RUN_DIR}/${name}.ipynb" > "${RUN_DIR}/${name}.log" 2>&1 &
   pids+=($!)
   names+=("${name}")

@@ -1,4 +1,4 @@
-"""Figures for the seasonal probabilistic skill notebooks (1d_atm/ocn/lnd/ice).
+"""Figures for the seasonal probabilistic skill notebooks (1d and 2b).
 
 Layouts follow the existing lead-time figures so the new products read the
 same way in the gallery:
@@ -40,7 +40,7 @@ from esp_lab.leadtime_plot_utils import (
 from esp_lab.plot_styles import FORECAST_SYSTEM_ORDER, system_style
 from esp_lab.utils import mapplot_utils as maps
 from esp_lab.utils.colormap_utils import blue2red_cmap
-from workflows.leadtime_skill.regional_skill import season_label
+from workflows.leadtime_skill.regional_nrmse import season_label
 
 INIT_MONTH_NAMES = {1: "JAN", 2: "FEB", 3: "MAR", 4: "APR", 5: "MAY", 6: "JUN",
                     7: "JUL", 8: "AUG", 9: "SEP", 10: "OCT", 11: "NOV", 12: "DEC"}
@@ -87,7 +87,7 @@ CASE_DIFFERENCE = {
     "subplot_hspace": 0.025, "subplot_wspace": 0.02, "section_gap": 0.04,
     "colorbar_rect": (0.30, 0.025, 0.40, 0.014), "dpi": 300,
 }
-# 2a regional skill-vs-lead style (workflows.leadtime_skill.regional_skill.FIGURE_SETTINGS).
+# Layout for the 1d rank histograms and reliability diagrams.
 CURVES = {"font_size": 12, "line_width": 1.6, "marker_size": 5.0, "col_width": 6.2, "row_height": 2.5,
           "top_inches": 0.45, "bottom_inches": 0.55, "legend_inches": 0.3, "dpi": 300}
 
@@ -357,8 +357,7 @@ def conus_levels(metric: str):
 
 
 # ---------------------------------------------------------------- 2a-style line figures
-def _curve_axes(nrows, ncols, title, *, col_width=None, row_height=None):
-    s = CURVES
+def _curve_axes(nrows, ncols, title, *, s, col_width=None, row_height=None):
     top = s["top_inches"] + 0.22 * title.count("\n")
     height = nrows * (row_height or s["row_height"]) + top + s["bottom_inches"] + s["legend_inches"]
     fig, axes = plt.subplots(nrows, ncols, figsize=((col_width or s["col_width"]) * ncols + 0.6, height),
@@ -366,8 +365,7 @@ def _curve_axes(nrows, ncols, title, *, col_width=None, row_height=None):
     return fig, axes, height, top
 
 
-def _finish_curves(fig, axes, title, height, top, labels, *, markers=True):
-    s = CURVES
+def _finish_curves(fig, axes, title, height, top, labels, *, s, markers=True):
     handles = []
     for label in labels:
         style = system_style(label)
@@ -382,8 +380,7 @@ def _finish_curves(fig, axes, title, height, top, labels, *, markers=True):
     return fig
 
 
-def _style_curve_axis(ax, *, ticks, reference, letter, row_label, column_label=None):
-    s = CURVES
+def _style_curve_axis(ax, *, s, ticks, reference, letter, row_label, column_label=None):
     ax.set_title(f"({letter}) {row_label}", loc="left", fontsize=s["font_size"])
     if column_label:
         ax.set_title(column_label, loc="center", fontsize=s["font_size"])
@@ -401,6 +398,7 @@ def plot_regional_scores(
     *,
     region: str,
     title: str,
+    settings: Mapping[str, float],
     metrics: Sequence[str] = CURVE_METRICS,
 ):
     """2a-style area-pooled scores vs lead season for one region: columns start months, rows scores.
@@ -408,11 +406,11 @@ def plot_regional_scores(
     ``curves[(label, month)]`` comes from
     :func:`workflows.leadtime_skill.probabilistic_skill.regional_scores`.
     """
-    s = CURVES
+    s = settings
     months = sorted({m for _, m in curves})
     labels = ordered_systems(l for l, _ in curves)
     leads = filled_leads((c.sel(region=region) for c in curves.values()), metrics[0])
-    fig, axes, height, top = _curve_axes(len(metrics), len(months), title)
+    fig, axes, height, top = _curve_axes(len(metrics), len(months), title, s=s)
     for col, month in enumerate(months):
         ref = next(c for (l, m), c in curves.items() if m == month)
         ticks = lead_season_ticks(ref.isel(L=leads), month)
@@ -425,14 +423,14 @@ def plot_regional_scores(
                 style = system_style(label)
                 ax.plot(np.arange(1, len(values) + 1), values, color=style["color"], linestyle=style["linestyle"],
                         marker=style["marker"], markersize=s["marker_size"], linewidth=s["line_width"])
-            _style_curve_axis(ax, ticks=ticks, reference=float(METRICS[metric]["centre"]),
+            _style_curve_axis(ax, s=s, ticks=ticks, reference=float(METRICS[metric]["centre"]),
                               letter=chr(97 + row * len(months) + col),
                               row_label=f"{INIT_MONTH_NAMES[month]} init",
                               column_label=METRICS[metric]["label"])
             ax.set_ylabel(METRICS[metric]["label"], fontsize=s["font_size"] * 0.95)
     for ax in axes[-1]:
         ax.set_xlabel("Lead season", fontsize=s["font_size"] * 0.95)
-    return _finish_curves(fig, axes, title, height, top, labels)
+    return _finish_curves(fig, axes, title, height, top, labels, s=s)
 
 
 def plot_rank_histograms(
@@ -464,7 +462,7 @@ def plot_rank_histograms(
     half = max(0.3, float(np.nanmax(np.abs(values - 1.0))) + 0.08)
     half = np.ceil(half * 10) / 10
     # Near-square panels: the histogram shape, not the lead axis, is what is read here.
-    fig, axes, height, top = _curve_axes(len(months), len(positions), title, col_width=4.4, row_height=3.6)
+    fig, axes, height, top = _curve_axes(len(months), len(positions), title, s=s, col_width=4.4, row_height=3.6)
     for row, month in enumerate(months):
         ref = next(ds for (l, m), ds in scores.items() if m == month)
         for col, pos in enumerate(positions):
@@ -494,7 +492,7 @@ def plot_rank_histograms(
                 ax.tick_params(labelleft=False)
             if row == len(months) - 1:
                 ax.set_xlabel("Rank of the observation among the members", fontsize=s["font_size"] * 0.95)
-    return _finish_curves(fig, axes, title, height, top, labels, markers=False)
+    return _finish_curves(fig, axes, title, height, top, labels, s=s, markers=False)
 
 
 def plot_reliability(
@@ -516,7 +514,7 @@ def plot_reliability(
     positions = [p for p in leads if p in filled_leads(scores.values(), "rps")]
     columns = [(m, p) for m in months for p in positions]
     events = (("above", "Upper tercile"), ("below", "Lower tercile"))
-    fig, axes, height, top = _curve_axes(2, len(columns), title)
+    fig, axes, height, top = _curve_axes(2, len(columns), title, s=s)
     fig.set_size_inches(4.2 * len(columns) + 0.6, fig.get_size_inches()[1] + 1.4)
     clim = 1 / 3
     for row, (event, event_label) in enumerate(events):
@@ -552,7 +550,7 @@ def plot_reliability(
                 ax.set_ylabel(f"{event_label}\nobserved frequency", fontsize=s["font_size"] * 0.9)
             if row == 1:
                 ax.set_xlabel("Forecast probability", fontsize=s["font_size"] * 0.9)
-    return _finish_curves(fig, axes, title, fig.get_size_inches()[1], top, labels)
+    return _finish_curves(fig, axes, title, fig.get_size_inches()[1], top, labels, s=s)
 
 
 # Fixed colours for the usual system differences (A - B); other pairs take the
@@ -578,6 +576,7 @@ def plot_paired_differences(
     ticks_by_month: Mapping[int, Sequence[str]],
     *,
     title: str,
+    settings: Mapping[str, float],
     metrics: Sequence[str] = DIFFERENCE_METRICS,
 ):
     """Rows start months, columns scores: median A - B with its 95% start-year bootstrap range.
@@ -585,10 +584,10 @@ def plot_paired_differences(
     Each pair has its own colour (:func:`pair_style`); a band that excludes 0
     is a difference the start years resolve.
     """
-    s = CURVES
+    s = settings
     months = sorted({m for _, _, m in differences})
     pairs = list(dict.fromkeys((a, b) for a, b, _ in differences))
-    fig, axes, height, top = _curve_axes(len(months), len(metrics), title)
+    fig, axes, height, top = _curve_axes(len(months), len(metrics), title, s=s)
     for row, month in enumerate(months):
         ticks = list(ticks_by_month[month])
         nlead = 0
@@ -606,7 +605,7 @@ def plot_paired_differences(
                 ax.fill_between(x, pct[0][:n], pct[2][:n], color=color, alpha=0.18, linewidth=0)
                 ax.plot(x, pct[1][:n], color=color, linestyle="-", marker="o",
                         markersize=s["marker_size"], linewidth=s["line_width"])
-            _style_curve_axis(ax, ticks=ticks[:max(nlead, 1)], reference=0.0,
+            _style_curve_axis(ax, s=s, ticks=ticks[:max(nlead, 1)], reference=0.0,
                               letter=chr(97 + row * len(metrics) + col),
                               row_label=f"{INIT_MONTH_NAMES[month]} init",
                               column_label=f"Δ{METRICS[metric]['label']}" if row == 0 else None)

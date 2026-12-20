@@ -5,6 +5,8 @@ import xarray as xr
 
 from esp_lab import probabilistic_skill as ps
 from esp_lab import stats
+from workflows.leadtime_skill import probabilistic_skill as workflow
+from workflows.leadtime_skill.regional_prob import run_regional_probabilistic_skill
 
 
 def _forecast(values):
@@ -24,6 +26,70 @@ def _observed(values):
         values.reshape(ny, nl, 1, 1), dims=ps.OBSERVATION_DIMS,
         coords={"Y": np.arange(1980, 1980 + ny), "L": np.arange(nl) * 3 + 3, "lat": [0.0], "lon": [0.0]},
     )
+
+
+def test_regional_probabilistic_figures_read_only_1d_caches(tmp_path):
+    root = tmp_path / "caches"
+    years = (1980, 1985)
+    climatology_years = (1981, 2010)
+    base = np.arange(6.0)[:, None]
+    systems = {"Control": "control", "Experiment": "experiment"}
+    for label, bias in (("Control", 1.0), ("Experiment", 0.1)):
+        scores = ps.compute_probabilistic_scores(
+            _forecast(base[:, :, None] + [-0.5, 0.0, 0.5] + bias), _observed(base), min_years=3,
+        )
+        path = workflow.probabilistic_skill_path(
+            root, systems[label], "atm", "TS", 5, years=years,
+            climatology_years=climatology_years, grid="5x5deg", detrend=True,
+        )
+        path.parent.mkdir(parents=True)
+        scores.assign_attrs(
+            probabilistic_skill_version=workflow.PROB_SKILL_VERSION, min_years="3",
+            lat_min_abs="none", member_subsets="none",
+        ).to_netcdf(path)
+
+    saved = {}
+
+    def save(fig, path, **metadata):
+        saved[path.name] = (fig, metadata)
+
+    written = run_regional_probabilistic_skill(
+        realm="atm", field="TS", field_label="surface temperature", reference_label="ERA5", grid="5x5deg",
+        systems=systems, system_coverage={}, member_subsets={}, diag_root=root, figure_dir=tmp_path / "figures",
+        save_figure=save, years=years, init_months=(5,), climatology_years=climatology_years,
+        detrend=True, min_years=3, regions={"box": {"bounds": (0, 10, -5, 5), "mask": None, "label": "Box"}},
+        paired_difference_region="box", difference_control="Control", n_boot=8,
+        figure_settings={
+            "font_size": 10, "line_width": 2.5, "marker_size": 4.0, "col_width": 5.0, "row_height": 2.0,
+            "top_inches": 0.45, "bottom_inches": 0.55, "legend_inches": 0.3, "dpi": 120,
+        },
+        show=False,
+    )
+    assert [path.name for path in written] == [
+        "fig_regional_prob_atm_ts_box.png", "fig_atm_prob_ts_paired_difference_box.png",
+    ]
+    curves, metadata = saved[written[0].name]
+    delta, _ = saved[written[1].name]
+    assert metadata["metric"] == "regional_prob_skill" and metadata["dpi"] == 120
+    assert "reference ERA5" in metadata["caption"]
+    assert curves.axes[0].lines[0].get_linewidth() == pytest.approx(2.5)
+    assert delta.legends[0].get_texts()[0].get_text() == "Experiment − Control"
+
+
+def test_load_probabilistic_skill_rejects_different_sparse_years(tmp_path):
+    kwargs = dict(years=(1980, 1985), climatology_years=(1981, 2010), grid="5x5deg", detrend=True)
+    path = workflow.probabilistic_skill_path(tmp_path, "test", "atm", "TS", 5, n_years=3, **kwargs)
+    path.parent.mkdir(parents=True)
+    xr.Dataset(attrs={
+        "probabilistic_skill_version": workflow.PROB_SKILL_VERSION, "min_years": "3", "lat_min_abs": "none",
+        "member_subsets": "none", "initialization_years": "1980,1983,1985",
+    }).to_netcdf(path)
+    with pytest.raises(ValueError, match="initialization_years"):
+        workflow.load_probabilistic_skill(
+            tmp_path, "test", "atm", "TS", 5, **kwargs, min_years=3, init_years=(1980, 1982, 1985),
+        )
+    with pytest.raises(FileNotFoundError, match="Run 1d_atm"):
+        workflow.load_probabilistic_skill(tmp_path, "test", "atm", "TS", 11, **kwargs, min_years=3)
 
 
 def test_fair_crps_matches_pairwise_definition_with_missing_member():
