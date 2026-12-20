@@ -16,7 +16,7 @@ def time_set_midmonth(ds, time_name, deep=False):
 
     Author: S. Yeager
     """
-
+    ds = ds.copy(deep=deep)
     year = ds[time_name].dt.year
     month = ds[time_name].dt.month
     shift_back = ds[time_name].dt.day == 1

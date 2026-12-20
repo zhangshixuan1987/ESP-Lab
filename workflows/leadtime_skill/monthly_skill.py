@@ -285,6 +285,7 @@ def build_smyle_monthly_skill_caches(
             provenance = _provenance(
                 observation=_observation_source(cfg, observation_root),
                 model=Path(benchmark_dir).resolve(), members=int(nens), nlead=int(nlead),
+                model_variable=smyle_field,
             )
             if not force_compute and _cache_is_current(path, attrs, provenance):
                 print(f"Reusing monthly skill cache: {path}")

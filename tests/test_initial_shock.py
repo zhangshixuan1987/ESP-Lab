@@ -451,6 +451,27 @@ def archive_inputs(tmp_path, monkeypatch):
     return settings,cases,variable
 
 
+def test_archive_observation_window_keeps_whole_climatology(archive_inputs, monkeypatch, tmp_path):
+    # A case covering only 1980-1981 must still read the full 1981-2010 climatology,
+    # so its shared reference climatology matches full-coverage cases.
+    settings, cases, variable = archive_inputs
+    windows = []
+
+    def record(**kw):
+        windows.append({k: kw.get(k) for k in ('start_year', 'end_year')})
+        return xr.open_dataset(tmp_path/'obs.nc')
+
+    monkeypatch.setattr(archive.obs_access, 'get_monthly_data', record)
+    settings['metric']['climatology_years'] = [1981, 2010]
+    archive.compute_archive_plan(archive.plan_archive_run(settings, cases, variable), settings, variable)
+    assert windows[-1] == {'start_year': '1980', 'end_year': '2010'}
+    # Without a climatology interval the full reference record is read.
+    del settings['metric']['climatology_years']
+    settings['cache']['mode'] = 'rebuild'
+    archive.compute_archive_plan(archive.plan_archive_run(settings, cases, variable), settings, variable)
+    assert windows[-1] == {'start_year': None, 'end_year': None}
+
+
 def test_archive_compute_cache_reuse_and_configuration_change(archive_inputs):
     settings,cases,variable = archive_inputs
     plan = archive.plan_archive_run(settings,cases,variable)

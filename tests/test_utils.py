@@ -964,3 +964,5 @@ def test_calendar_time_set_midmonth_shifts_only_day_one_timestamps():
         cftime.DatetimeNoLeap(1979, 12, 15), cftime.DatetimeNoLeap(1980, 1, 15),
         cftime.DatetimeNoLeap(1980, 6, 15), cftime.DatetimeNoLeap(1980, 6, 15),
     ]
+    # The caller's dataset keeps its original timestamps.
+    assert list(ds.time.values) == times

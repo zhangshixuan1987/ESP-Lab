@@ -308,8 +308,17 @@ def compute_archive_plan(plan, settings, variable):
                     if variable.get('smyle_transform'):
                         transform = MODEL_TRANSFORMS[variable['smyle_transform']]
                         model_ds = model_ds.assign({name: transform(model_ds[name])})
-                obs_window = dict(chunks=settings['obs']['chunks'], start_year=str(task['years'][0]),
-                                  end_year=str(task['years'][-1] + (settings['run']['nlead'] + 11)//12 + 1))
+                # Verification years plus the whole climatology: cropping to a partial case's
+                # start years would shorten its shared reference climatology. Without a
+                # climatology interval the full reference record defines it.
+                obs_window = dict(chunks=settings['obs']['chunks'])
+                climatology_years = settings['metric'].get('climatology_years')
+                if climatology_years is not None:
+                    obs_window.update(
+                        start_year=str(min(task['years'][0], int(climatology_years[0]))),
+                        end_year=str(max(task['years'][-1] + (settings['run']['nlead'] + 11)//12 + 1,
+                                         int(climatology_years[1]))),
+                    )
                 if variable.get('obs_path_pattern'):
                     obs_ds = stack.enter_context(obs_access.get_monthly_data_from_pattern(
                         str(variable['obs_path_pattern']), variable['obs_variable'], **obs_window))

@@ -26,6 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from workflows.modes_of_variability import analysis  # noqa: E402
 from esp_lab.data_access_nmme import NMME_SST_MASK_VERSION  # noqa: E402
+from esp_lab.leadtime_skill_cache import file_inventory_digest  # noqa: E402
 from esp_lab.diagnostics.sst_index import DERIVED_INDEX_STANDARDIZATION_VERSION  # noqa: E402
 from workflows.modes_of_variability.cross_source import (  # noqa: E402
     NMME_SST_TROPICAL_BAND,
@@ -39,8 +40,16 @@ def output_path(outdir: Path, model: str, init_month: int) -> Path:
     return outdir / "NMME" / "sst_index_by_model" / model / f"NMME_{model}_init{init_month:02d}_sst_indices.nc"
 
 
+def source_files(nmme_root: Path, model: str) -> list[Path]:
+    """The model's SST member files, as the NMME loader opens them."""
+    return sorted((Path(nmme_root) / model / "sst").glob(f"M*/sst_{model}_*_S*.nc"))
+
+
 def process(args: argparse.Namespace, init_month: int) -> Path:
     path = output_path(args.outdir, args.model, init_month)
+    files = source_files(args.nmme_root, args.model)
+    if not files:
+        raise FileNotFoundError(f"No NMME SST member files for {args.model} under {args.nmme_root}")
     requested = {
         "requested_archive": str(Path(args.nmme_root).expanduser().resolve()),
         "requested_start_year": int(args.years[0]),
@@ -49,6 +58,8 @@ def process(args: argparse.Namespace, init_month: int) -> Path:
         "requested_clim_end_year": int(args.clim_years[1]),
         "requested_monthly_nlead": int(args.monthly_nlead),
         "derived_index_standardization_version": DERIVED_INDEX_STANDARDIZATION_VERSION,
+        # Path, size and mtime of every member file: replaced or added hindcasts force a rebuild.
+        "source_inventory": file_inventory_digest(files, root=args.nmme_root),
     }
     if path.is_file() and not args.force:
         with xr.open_dataset(path) as existing:
@@ -58,7 +69,7 @@ def process(args: argparse.Namespace, init_month: int) -> Path:
         if has_eli and mask_version == NMME_SST_MASK_VERSION and settings_match:
             print(f"Reusing {path}")
             return path
-        print(f"Rebuilding {path} (incompatible settings, mask version, or missing seasonal ELI)")
+        print(f"Rebuilding {path} (incompatible settings, source files, mask version, or missing seasonal ELI)")
     loader_args = argparse.Namespace(
         nmme_root=args.nmme_root, nmme_models=[args.model], nmme_field="sst", nmme_chunks="",
         nmme_sst_land_mask=True, nmme_fixed_dir=args.fixed_dir,

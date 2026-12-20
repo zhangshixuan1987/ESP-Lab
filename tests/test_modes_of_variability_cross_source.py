@@ -951,10 +951,24 @@ def test_nmme_notebooks_set_the_cohort_rules_themselves():
         assert '"nmme_excluded_models": sorted(NMME_EXCLUDED_MODELS)' in code, name
 
 
+def _fake_nmme_archive(root, model="M"):
+    member = root / model / "sst" / "M001"
+    member.mkdir(parents=True)
+    path = member / f"sst_{model}_M001_S0000-0011.nc"
+    path.write_bytes(b"x")
+    return path
+
+
 def test_nmme_regional_sst_cache_is_rebuilt_when_processing_options_change(tmp_path, monkeypatch):
+    import os
+
     from scripts import run_process_nmme_regional_sst as runner
 
-    args = runner.parse_args(["--model", "M", "--outdir", str(tmp_path)])
+    archive = tmp_path / "nmme"
+    member_file = _fake_nmme_archive(archive)
+    _fake_nmme_archive(tmp_path / "other")
+    base = ["--model", "M", "--outdir", str(tmp_path), "--nmme-root", str(archive)]
+    args = runner.parse_args(base)
     rebuilds = []
 
     def fake_load(*_args, **_kwargs):
@@ -964,21 +978,37 @@ def test_nmme_regional_sst_cache_is_rebuilt_when_processing_options_change(tmp_p
     monkeypatch.setattr(runner.analysis, "nmme_field_dataset", fake_load)
     path = runner.output_path(args.outdir, args.model, 5)
     path.parent.mkdir(parents=True)
-    xr.Dataset(
-        {"ELI_seas": ("t", [0.0])},
-        attrs={
-            "nmme_sst_mask_version": runner.NMME_SST_MASK_VERSION,
-            "requested_archive": str(Path(args.nmme_root).expanduser().resolve()),
-            "requested_start_year": 1980, "requested_end_year": 2020,
-            "requested_clim_start_year": 1981, "requested_clim_end_year": 2010,
-            "requested_monthly_nlead": 12,
-            "derived_index_standardization_version": runner.DERIVED_INDEX_STANDARDIZATION_VERSION,
-        },
-    ).to_netcdf(path)
 
+    def write_cache():
+        xr.Dataset(
+            {"ELI_seas": ("t", [0.0])},
+            attrs={
+                "nmme_sst_mask_version": runner.NMME_SST_MASK_VERSION,
+                "requested_archive": str(archive.resolve()),
+                "requested_start_year": 1980, "requested_end_year": 2020,
+                "requested_clim_start_year": 1981, "requested_clim_end_year": 2010,
+                "requested_monthly_nlead": 12,
+                "derived_index_standardization_version": runner.DERIVED_INDEX_STANDARDIZATION_VERSION,
+                "source_inventory": runner.file_inventory_digest(
+                    runner.source_files(archive, "M"), root=archive),
+            },
+        ).to_netcdf(path)
+
+    write_cache()
     assert runner.process(args, 5) == path and not rebuilds
     for option in (["--clim-years", "1991", "2020"], ["--years", "1982", "2020"],
                    ["--monthly-nlead", "6"], ["--nmme-root", str(tmp_path / "other")]):
-        changed = runner.parse_args(["--model", "M", "--outdir", str(tmp_path), *option])
+        changed = runner.parse_args([*base, *option])
         with pytest.raises(RuntimeError, match="rebuild started"):
             runner.process(changed, 5)
+
+    # A member file replaced in place, or a newly arrived hindcast file, also forces a rebuild.
+    stat = member_file.stat()
+    os.utime(member_file, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+    with pytest.raises(RuntimeError, match="rebuild started"):
+        runner.process(args, 5)
+    write_cache()
+    assert runner.process(args, 5) == path
+    (member_file.parent / "sst_M_M001_S0012-0023.nc").write_bytes(b"x")
+    with pytest.raises(RuntimeError, match="rebuild started"):
+        runner.process(args, 5)
