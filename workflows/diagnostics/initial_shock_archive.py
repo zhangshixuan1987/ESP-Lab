@@ -40,6 +40,8 @@ def archive_code_identity():
     function, not as whole files: edits elsewhere in the data-access modules or
     to plot styling must not force an expensive archive rebuild.
     """
+    from esp_lab.utils import regrid_utils as regrid
+
     return {'archive_compute': code_digest([
         compute_archive_plan,
         e3sm_access.build_init_tags, e3sm_access.nested_file_list_by_init,
@@ -47,6 +49,7 @@ def archive_code_identity():
         smyle_access.build_init_tags, smyle_access.benchmark_path, smyle_access.load_benchmark,
         obs_access.find_obs_file, obs_access.get_monthly_data,
         obs_access.get_monthly_data_from_pattern, domain_area, _mpas_ohc_to_jm2, _ts_to_sst_freezing,
+        regrid.make_latlon_grid,  # its cell areas weight every spatial mean
     ])}
 
 

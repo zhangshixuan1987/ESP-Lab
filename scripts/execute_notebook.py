@@ -117,6 +117,9 @@ def main(argv=None) -> int:
             parser.error(f"--set expects NAME=VALUE, got {item!r}")
         overrides[name] = value
 
+    if args.output.resolve() == args.notebook.resolve():
+        parser.error("--output must differ from the source notebook, which is never overwritten")
+
     from nbconvert.preprocessors import ExecutePreprocessor
 
     notebook = nbformat.read(args.notebook, as_version=4)

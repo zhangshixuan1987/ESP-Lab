@@ -49,12 +49,19 @@ def make_latlon_grid(dlat=5.0, dlon=5.0, lon0=0.0, lon1=360.0, lat0=-90.0, lat1=
         )
 
     if add_area:
+        # Spherical cell areas between the cell bounds (clipped at the poles), so
+        # the total is the Earth's surface at any resolution and polar cells keep
+        # their finite area.
         rEarth = 6378.1  # km
+        lat_lower = np.deg2rad(np.maximum(lat - 0.5 * dlat, -90.0))
+        lat_upper = np.deg2rad(np.minimum(lat + 0.5 * dlat, 90.0))
+        cell_area = rEarth**2 * np.deg2rad(dlon) * (np.sin(lat_upper) - np.sin(lat_lower))
         ds['area'] = xr.DataArray(
-            np.ones((ny, nx)),
+            np.broadcast_to(cell_area[:, None], (ny, nx)).copy(),
             dims=['lat', 'lon'],
-            coords={'lat': ds.lat, 'lon': ds.lon}
-        ) * np.cos(np.deg2rad(ds.lat)) * rEarth**2
+            coords={'lat': ds.lat, 'lon': ds.lon},
+            attrs={'units': 'km2'},
+        )
 
     ds['lat'] = ds['lat'].assign_attrs({'units': 'degrees_north', 'long_name': 'latitude'})
     ds['lon'] = ds['lon'].assign_attrs({'units': 'degrees_east', 'long_name': 'longitude'})

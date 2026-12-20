@@ -912,6 +912,30 @@ def test_overrides_rewrite_the_active_assignment_only():
         apply_overrides(nb, {"missing": "1"})
 
 
+def test_latlon_grid_cell_areas_sum_to_the_sphere_at_any_resolution():
+    from esp_lab.utils import regrid_utils
+
+    sphere = 4 * np.pi * 6378.1**2
+    for step in (1.0, 2.0, 5.0):
+        area = regrid_utils.make_latlon_grid(dlat=step, dlon=step)["area"]
+        np.testing.assert_allclose(float(area.sum()), sphere, rtol=1e-12)
+        assert float(area.sel(lat=90.0).min()) > 0 and area.attrs["units"] == "km2"
+        # Away from the poles the relative weights are the familiar cos(latitude).
+        inner = area.isel(lon=0).sel(lat=slice(-60, 60))
+        np.testing.assert_allclose(inner / inner.max(), np.cos(np.deg2rad(inner.lat)), rtol=1e-12)
+
+
+def test_execute_notebook_refuses_to_overwrite_its_source(tmp_path):
+    from scripts import execute_notebook
+
+    source = tmp_path / "nb.ipynb"
+    nbformat.write(nbformat.v4.new_notebook(), source)
+    before = source.read_bytes()
+    with pytest.raises(SystemExit):
+        execute_notebook.main([str(source), "--output", str(tmp_path / "." / "nb.ipynb")])
+    assert source.read_bytes() == before
+
+
 def test_execute_notebook_overrides_whole_multiline_assignment():
     # A multiline dict (REGIONS in 2b_ice, E3SM_CASES in 5a) is replaced in full,
     # so the executed copy stays valid Python; magics do not get in the way.
