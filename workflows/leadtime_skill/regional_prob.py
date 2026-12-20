@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import xarray as xr
 
 from esp_lab.case_coverage import case_init_years
 from workflows.leadtime_skill import probabilistic_figures as figures
@@ -38,6 +39,7 @@ def run_regional_probabilistic_skill(
     figure_settings: Mapping[str, float],
     lat_min_abs: float | None = None,
     obs_product: str | None = None,
+    prepare_scores: Callable[[xr.Dataset], xr.Dataset] | None = None,
     figure_suffix: str = "",
     show: bool = True,
 ) -> list[Path]:
@@ -45,6 +47,9 @@ def run_regional_probabilistic_skill(
 
     The notebook selects the exact 1d cache settings, regions and plot layout.
     Systems without start-year coverage for a given month are skipped.
+    ``prepare_scores``, when given, is applied to every loaded score dataset
+    before pooling (e.g. the sea-ice polar cap and weak-variability mask of 1d_ice),
+    so the regional curves and paired differences use the cells the 1d maps show.
     """
     difference_spec = regions[paired_difference_region]
     if difference_control not in systems or difference_control in member_subsets:
@@ -61,6 +66,8 @@ def run_regional_probabilistic_skill(
                 grid=grid, detrend=detrend, min_years=min_years, init_years=case_years,
                 lat_min_abs=lat_min_abs, member_subsets=member_subsets.get(label), obs_product=obs_product,
             )
+            if prepare_scores is not None:
+                scores[label, month] = prepare_scores(scores[label, month])
     scored_years = sorted({
         int(year) for ds in scores.values()
         for year in ds["Y"].values[ds["rps"].notnull().any([d for d in ds["rps"].dims if d != "Y"]).values]

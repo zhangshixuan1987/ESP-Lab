@@ -28,12 +28,19 @@ def _observed(values):
     )
 
 
-def test_regional_probabilistic_figures_read_only_1d_caches(tmp_path):
-    root = tmp_path / "caches"
-    years = (1980, 1985)
-    climatology_years = (1981, 2010)
+_REGIONAL_YEARS = (1980, 1985)
+_REGIONAL_CLIMATOLOGY = (1981, 2010)
+_REGIONAL_SYSTEMS = {"Control": "control", "Experiment": "experiment"}
+_REGIONAL_FIGURE_SETTINGS = {
+    "font_size": 10, "line_width": 2.5, "marker_size": 4.0, "col_width": 5.0, "row_height": 2.0,
+    "top_inches": 0.45, "bottom_inches": 0.55, "legend_inches": 0.3, "dpi": 120,
+}
+
+
+def _write_regional_caches(root):
+    """Two systems' 1d per-year score caches for May starts, one grid cell."""
+    years, climatology_years, systems = _REGIONAL_YEARS, _REGIONAL_CLIMATOLOGY, _REGIONAL_SYSTEMS
     base = np.arange(6.0)[:, None]
-    systems = {"Control": "control", "Experiment": "experiment"}
     for label, bias in (("Control", 1.0), ("Experiment", 0.1)):
         scores = ps.compute_probabilistic_scores(
             _forecast(base[:, :, None] + [-0.5, 0.0, 0.5] + bias), _observed(base), min_years=3,
@@ -48,23 +55,27 @@ def test_regional_probabilistic_figures_read_only_1d_caches(tmp_path):
             lat_min_abs="none", member_subsets="none",
         ).to_netcdf(path)
 
+
+def _run_regional(root, figure_dir, save, **kwargs):
+    return run_regional_probabilistic_skill(
+        realm="atm", field="TS", field_label="surface temperature", reference_label="ERA5", grid="5x5deg",
+        systems=_REGIONAL_SYSTEMS, system_coverage={}, member_subsets={}, diag_root=root, figure_dir=figure_dir,
+        save_figure=save, years=_REGIONAL_YEARS, init_months=(5,), climatology_years=_REGIONAL_CLIMATOLOGY,
+        detrend=True, min_years=3, regions={"box": {"bounds": (0, 10, -5, 5), "mask": None, "label": "Box"}},
+        paired_difference_region="box", difference_control="Control", n_boot=8,
+        figure_settings=_REGIONAL_FIGURE_SETTINGS, show=False, **kwargs,
+    )
+
+
+def test_regional_probabilistic_figures_read_only_1d_caches(tmp_path):
+    root = tmp_path / "caches"
+    _write_regional_caches(root)
     saved = {}
 
     def save(fig, path, **metadata):
         saved[path.name] = (fig, metadata)
 
-    written = run_regional_probabilistic_skill(
-        realm="atm", field="TS", field_label="surface temperature", reference_label="ERA5", grid="5x5deg",
-        systems=systems, system_coverage={}, member_subsets={}, diag_root=root, figure_dir=tmp_path / "figures",
-        save_figure=save, years=years, init_months=(5,), climatology_years=climatology_years,
-        detrend=True, min_years=3, regions={"box": {"bounds": (0, 10, -5, 5), "mask": None, "label": "Box"}},
-        paired_difference_region="box", difference_control="Control", n_boot=8,
-        figure_settings={
-            "font_size": 10, "line_width": 2.5, "marker_size": 4.0, "col_width": 5.0, "row_height": 2.0,
-            "top_inches": 0.45, "bottom_inches": 0.55, "legend_inches": 0.3, "dpi": 120,
-        },
-        show=False,
-    )
+    written = _run_regional(root, tmp_path / "figures", save)
     assert [path.name for path in written] == [
         "fig_regional_prob_atm_ts_box.png", "fig_atm_prob_ts_paired_difference_box.png",
     ]
@@ -74,6 +85,22 @@ def test_regional_probabilistic_figures_read_only_1d_caches(tmp_path):
     assert "reference ERA5" in metadata["caption"]
     assert curves.axes[0].lines[0].get_linewidth() == pytest.approx(2.5)
     assert delta.legends[0].get_texts()[0].get_text() == "Experiment − Control"
+
+
+def test_regional_probabilistic_figures_apply_prepare_scores(tmp_path):
+    # The hook (e.g. the 2b_ice polar-cap/weak-variability mask) runs on every loaded cache
+    # before pooling: blanking every cell leaves no scored start year.
+    root = tmp_path / "caches"
+    _write_regional_caches(root)
+    seen = []
+
+    def blank_all(ds):
+        seen.append(ds.attrs.get("probabilistic_skill_version"))
+        return ps.mask_by(ds, xr.zeros_like(ds["obs_std"], dtype=bool))
+
+    with pytest.raises(ValueError, match="No valid scored start years"):
+        _run_regional(root, tmp_path / "figures", lambda *a, **k: None, prepare_scores=blank_all)
+    assert seen == [workflow.PROB_SKILL_VERSION] * 2
 
 
 def test_load_probabilistic_skill_rejects_different_sparse_years(tmp_path):
