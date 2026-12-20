@@ -33,8 +33,6 @@ if str(REPO_ROOT) not in sys.path:
 
 from esp_lab import stats  # noqa: E402
 from workflows.modes_of_variability.cross_source import (  # noqa: E402
-    NMME_DEFAULT_YEARS,
-    NMME_MIN_MEMBERS,
     _initialization_years,
     nmme_multimodel_mean,
     nmme_skill,
@@ -101,7 +99,10 @@ def recenter_by_model(index: xr.DataArray) -> xr.DataArray:
 def compare(args: argparse.Namespace, mode: str, init_month: int) -> Path:
     observation = xr.open_dataset(reference_path(args.diag_root, mode)).load()["mode_index"]
     raw_nmme, nmme_time = load_nmme(args.nmme_root, mode, init_month)
-    nmme, dropped = select_nmme_cohort(raw_nmme, args.years, models=args.models, min_members=args.min_members)
+    excluded = {model: "excluded by --excluded-models" for model in args.excluded_models}
+    nmme, dropped = select_nmme_cohort(
+        raw_nmme, args.years, models=args.models, min_members=args.min_members, excluded_models=excluded,
+    )
     nmme = recenter_by_model(nmme)
     nmme_time = nmme_time.sel(Y=nmme.Y)
     for model, reason in dropped.items():
@@ -118,7 +119,7 @@ def compare(args: argparse.Namespace, mode: str, init_month: int) -> Path:
     cohorts = stats.common_valid_target_years_seasonal(
         {**{k: v[0].sel(L=leads) for k, v in sources.items()}, "NMME": nmme_multimodel_mean(nmme).sel(L=leads)},
         {**{k: v[1].sel(L=leads) for k, v in sources.items()}, "NMME": nmme_time.sel(L=leads)},
-        observation, leads,
+        observation, leads, require_all_members=False,  # as COHORT_REQUIRE_ALL_MEMBERS in 5a
     )
 
     def score(index: xr.DataArray, time: xr.DataArray) -> xr.Dataset:
@@ -195,10 +196,14 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--outdir", type=Path, required=True)
     parser.add_argument("--modes", nargs="+", default=["PDO", "NPGO", "AMO"])
     parser.add_argument("--init-months", type=int, nargs="+", default=[5, 11])
-    parser.add_argument("--years", type=int, nargs=2, default=list(NMME_DEFAULT_YEARS), help="NMME start years (default 1982 2010).")
+    parser.add_argument("--years", type=int, nargs=2, default=[1982, 2010], help="NMME start years (default 1982 2010).")
     parser.add_argument("--models", nargs="+", default=["auto"], help="'auto' (models covering every start) or model names.")
     parser.add_argument("--single-model", default=None, help="Show one NMME model (band = its members) instead of the multi-model line.")
-    parser.add_argument("--min-members", type=int, default=NMME_MIN_MEMBERS)
+    parser.add_argument("--min-members", type=int, default=4,
+                        help="Members a model needs at every start year (default 4, as in the notebooks).")
+    parser.add_argument("--excluded-models", nargs="*", default=["COLA-RSMAS-CCSM3"],
+                        help="Models left out of the automatic cohort (default: COLA-RSMAS-CCSM3, "
+                             "whose archived start states are corrupted; see 3a/4a/5a). Give none to keep all.")
     parser.add_argument("--clim-years", type=int, nargs=2, default=[1981, 2010])
     parser.add_argument("--detrend", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args(argv)

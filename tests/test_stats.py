@@ -333,7 +333,7 @@ def test_common_valid_target_years_intersects_each_lead_separately():
         {"first": first, "second": second},
         {"first": first_time, "second": second_time},
         obs,
-        leads=[1, 2],
+        leads=[1, 2], require_all_members=False,
     )
 
     assert result[1] == [2000, 2002]
@@ -381,7 +381,7 @@ def test_common_valid_target_years_can_require_every_member():
     )
 
     permissive = stats.common_valid_target_years_seasonal(
-        {"model": model}, {"model": valid_time}, obs, leads=[1]
+        {"model": model}, {"model": valid_time}, obs, leads=[1], require_all_members=False
     )
     strict = stats.common_valid_target_years_seasonal(
         {"model": model}, {"model": valid_time}, obs, leads=[1],

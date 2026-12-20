@@ -2732,7 +2732,7 @@ def _build_html_template(manifest: dict) -> str:
             let btnType = "Diagnostic";
             let btnRank;
             // "<stem>_nmme1982_2010" is the NMME-years companion of a skill figure.
-            const nmmeComparison = /_nmme\d{4}_\d{4}/.test(stemLower);
+            const nmmeComparison = /_nmme\\d{4}_\\d{4}/.test(stemLower);
 
             if (group === "REGIONAL_SKILL") {
                 const match = stemLower.match(/regional_(?:acc_(?:nrmse_)?|(prob)_)(atm|land|lnd|ocn|ice)_([^_]+)_(.+)$/);

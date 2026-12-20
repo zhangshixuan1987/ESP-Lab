@@ -50,6 +50,7 @@ def monthly_lead_skill(
     leads: Sequence[int],
     climatology: tuple[int, int],
     detrend: bool,
+    require_all_members: bool,
     cohorts: Mapping[int, Sequence[int]] | None = None,
 ) -> tuple[dict[str, xr.Dataset], dict[int, list[int]]]:
     """Score every source at ``leads`` on the target years they all share.
@@ -61,7 +62,9 @@ def monthly_lead_skill(
     selected = {name: index.sel(L=leads) for name, index in indices.items()}
     selected_time = {name: times[name].sel(L=leads) for name in indices}
     if cohorts is None:
-        cohorts = stats.common_valid_target_years_seasonal(selected, selected_time, observation, leads)
+        cohorts = stats.common_valid_target_years_seasonal(
+            selected, selected_time, observation, leads, require_all_members=require_all_members,
+        )
     skill = {
         name: lead_skill(selected[name], selected_time[name], observation, cohorts,
                          climatology=climatology, detrend=detrend)

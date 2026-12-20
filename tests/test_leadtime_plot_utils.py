@@ -89,6 +89,16 @@ def test_pointwise_significance_markers_use_complete_valid_area():
     assert "75.0% sig." in axis.text_calls[0][0][2]
 
 
+# The notebooks' CONUS choices (1b/1c/1d_lnd).
+CONUS_EXTENT = (-125.0, -66.0, 24.0, 50.0)
+CONUS_SEASON_LEADS = (
+    {"season": "JJA", "init_month": 5, "year_leads": (3, 15)},
+    {"season": "SON", "init_month": 5, "year_leads": (6, 18)},
+    {"season": "DJF", "init_month": 11, "year_leads": (3, 15)},
+    {"season": "MAM", "init_month": 11, "year_leads": (6, 18)},
+)
+
+
 def test_subset_conus_handles_0_360_longitudes_and_descending_latitudes():
     import numpy as np
     import xarray as xr
@@ -100,7 +110,7 @@ def test_subset_conus_handles_0_360_longitudes_and_descending_latitudes():
         coords={"lat": np.arange(87.5, -90, -5.0), "lon": np.arange(2.5, 360, 5.0)},
         dims=("lat", "lon"),
     )
-    conus = subset_conus(data)
+    conus = subset_conus(data, CONUS_EXTENT)
     assert float(conus.lon.min()) >= -125 and float(conus.lon.max()) <= -66
     assert float(conus.lat.min()) >= 24 and float(conus.lat.max()) <= 50
     assert conus.sizes["lon"] > 0 and conus.sizes["lat"] > 0
@@ -125,6 +135,7 @@ def test_plot_conus_rmse_panels_draws_available_seasons(tmp_path):
         {"A": {11: field}, "B": {11: field.isel(L=slice(0, 2))}},
         model_names={"A": "Case A"}, init_months=[11],
         levels=np.arange(0.5, 1.55, 0.1), colorbar_label="nRMSE", title="test", extend="both",
+        extent=CONUS_EXTENT, season_leads=CONUS_SEASON_LEADS,
     )
     # 2 seasons x 2 forecast years x 2 models, plus the colorbar.
     assert len(fig.axes) == 9

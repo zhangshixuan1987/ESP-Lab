@@ -14,15 +14,6 @@ from esp_lab.utils.file_lock import exclusive_lock
 # Tracking a case can take hours; wait for another build of it to finish.
 LOCK_TIMEOUT_SECONDS = 24 * 3600.0
 
-WARM_CORE = {
-    "set1": {"wc1": "Z200", "wc2": "Z500", "wc_mag": -16.0},
-    "set2": {"wc1": "T200", "wc2": "T500", "wc_mag": -1.0},
-    "set3": {"wc1": "Z300", "wc2": "Z500", "wc_mag": -6.0},
-    "set4": {"wc1": "T300", "wc2": "T500", "wc_mag": -0.6},
-    "set5": {"wc1": "T400", "wc2": "", "wc_mag": -0.4},
-}
-
-
 def track_paths(root, case, member, parset):
     base = Path(root) / case / member / "post" / "atm" / "tc-analysis"
     stem = f"{case}_{member}_{parset}_TCS"
@@ -36,6 +27,9 @@ def ensure_tracks(*, repo_root, track_root, cases, members, parsets, settings,
                   mode="auto", runner=None):
     """Reuse complete legacy pairs, or build missing/stale pairs with the CLI.
 
+    ``settings`` holds the notebook's tracking options, including
+    ``"warm_core"``: the warm-core fields and threshold of every tracking
+    method (``{"set3": {"wc1": "Z300", "wc2": "Z500", "wc_mag": -6.0}, ...}``).
     Newly built pairs get a settings receipt. Legacy runner products have no
     receipt and are reported separately: their thresholds cannot be verified.
     Raw simulation files and executables are needed only for processing.
@@ -45,8 +39,11 @@ def ensure_tracks(*, repo_root, track_root, cases, members, parsets, settings,
     cases, members, parsets = list(cases), list(members), list(parsets)
     if not cases or not members or not parsets:
         raise ValueError("TC cases, members, and parsets must be nonempty")
-    if set(parsets) - WARM_CORE.keys():
-        raise ValueError(f"Unknown tracking methods: {set(parsets) - WARM_CORE.keys()}")
+    warm_core = settings.get("warm_core")
+    if not isinstance(warm_core, dict):
+        raise ValueError('TC settings must include "warm_core": {method: warm-core settings}')
+    if set(parsets) - warm_core.keys():
+        raise ValueError(f"Unknown tracking methods: {set(parsets) - warm_core.keys()}")
     runner = runner or subprocess.run
     # The CLI runs in repo_root, so relative paths must not depend on the caller's cwd.
     absolute = lambda path: Path(os.path.abspath(path))  # noqa: E731
@@ -64,9 +61,8 @@ def ensure_tracks(*, repo_root, track_root, cases, members, parsets, settings,
     stale = []
     for parset in parsets:
         options = dict(settings)
-        overrides = options.pop("warm_core_overrides", {})
-        options.update(WARM_CORE[parset])
-        options.update(overrides.get(parset, {}))
+        options.pop("warm_core")
+        options.update(warm_core[parset])
         identity = json.loads(json.dumps(options, default=str))
         for case in cases:
             # One lock per CLI group, held from the reuse check through receipt

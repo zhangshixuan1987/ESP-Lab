@@ -307,11 +307,11 @@ def compute_reference_skill(
     climy0: int,
     climy1: int,
     *,
-    nleadavg: int = 1,
+    nleadavg: int,
     nleads: int | None = None,
-    resamp: int = 0,
-    detrend: bool = True,
-    monthly: bool = False,
+    resamp: int,
+    detrend: bool,
+    monthly: bool,
 ) -> xr.Dataset:
     """Compute model skill against multiple observational references.
 
@@ -328,6 +328,11 @@ def compute_reference_skill(
         anomaly references such as PSL DMI should use ``is_anomaly=True``.
     climy0, climy1
         Climatology years used for raw references.
+    nleadavg, resamp, detrend
+        The notebook's scoring choices: leads averaged into each score
+        (1 = none), bootstrap resamples (0 = none) and trend removal.
+    monthly
+        Score monthly (True) or seasonal (False) leads.
     """
     if nleads is None:
         nleads = int(model_anom.sizes["L"])

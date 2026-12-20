@@ -4,7 +4,16 @@ from pathlib import Path
 
 import pytest
 
-from workflows.tropical_cyclones.inputs import WARM_CORE, ensure_tracks, track_paths
+from workflows.tropical_cyclones.inputs import ensure_tracks, track_paths
+
+# The warm-core table the 7a/7b notebooks pass in their tracking settings.
+WARM_CORE = {
+    "set1": {"wc1": "Z200", "wc2": "Z500", "wc_mag": -16.0},
+    "set2": {"wc1": "T200", "wc2": "T500", "wc_mag": -1.0},
+    "set3": {"wc1": "Z300", "wc2": "Z500", "wc_mag": -6.0},
+    "set4": {"wc1": "T300", "wc2": "T500", "wc_mag": -0.6},
+    "set5": {"wc1": "T400", "wc2": "", "wc_mag": -0.4},
+}
 
 
 @pytest.fixture
@@ -21,7 +30,7 @@ def tracking_pair(tmp_path):
         "cases": ["case"],
         "members": ["member"],
         "parsets": ["set1"],
-        "settings": {},
+        "settings": {"warm_core": WARM_CORE},
     }
     return args, track, hist, receipt
 
@@ -79,7 +88,7 @@ def test_relative_roots_resolve_against_the_callers_directory(tmp_path, monkeypa
 
     report = ensure_tracks(
         repo_root="../repo", track_root="outputs", cases=["case"], members=["member"],
-        parsets=["set1"], settings={"sim_dir": Path("sims")}, runner=fake_cli,
+        parsets=["set1"], settings={"sim_dir": Path("sims"), "warm_core": WARM_CORE}, runner=fake_cli,
     )
     assert report["built"] == 1
     cmd, cwd = calls[0]
@@ -106,7 +115,8 @@ def test_string_path_options_resolve_against_the_callers_directory(tmp_path, mon
     ensure_tracks(
         repo_root=repo, track_root="outputs", cases=["case"], members=["member"],
         parsets=["set1"], runner=fake_cli,
-        settings={"sim_dir": "sims", "te_bin": "", "connect_file": "", "stream_tag": "h2"},
+        settings={"sim_dir": "sims", "te_bin": "", "connect_file": "", "stream_tag": "h2",
+                  "warm_core": WARM_CORE},
     )
     cmd = calls[0]
     receipt = track_paths(caller_dir / "outputs", "case", "member", "set1")[0].with_suffix(".inputs.json")
@@ -142,7 +152,7 @@ def test_diagnostic_cache_is_rebuilt_when_an_output_setting_changes(tmp_path, mo
         repo_root=tmp_path, track_root=tmp_path, diag_root=tmp_path,
         year_start=2000, year_end=2000, init_months=[5], members=["EN00"], parset="set1",
         leads=[1], seasons=["NH_JJASON"], basin_defs={},
-        track_config=TrackDensityConfig(box_grid_size=30.0), track_settings={},
+        track_config=TrackDensityConfig(box_grid_size=30.0), track_settings={"warm_core": WARM_CORE},
         ibtracs_file=None,
     )
 
@@ -166,7 +176,7 @@ def test_diagnostic_cache_follows_the_track_inputs(tmp_path, monkeypatch):
         repo_root=tmp_path, track_root=tracks_a, diag_root=tmp_path / "diag",
         year_start=2000, year_end=2000, init_months=[5], members=["EN00"], parset="set1",
         leads=[1], seasons=["NH_JJASON"], basin_defs={},
-        track_config=TrackDensityConfig(box_grid_size=30.0), track_settings={},
+        track_config=TrackDensityConfig(box_grid_size=30.0), track_settings={"warm_core": WARM_CORE},
         ibtracs_file=None,
     )
     track = diagnostics._track_path(tracks_a, "p_2000050100", "EN00", "set1")
@@ -220,7 +230,7 @@ def test_diagnostic_with_only_one_requested_season_ignores_the_other(tmp_path, m
         repo_root=tmp_path, track_root=tmp_path, diag_root=tmp_path / "diag",
         year_start=2000, year_end=2000, init_months=[5], members=["EN00"], parset="set1",
         leads=[1, 7], seasons=["NH_JJASON"], basin_defs=basins,
-        track_config=TrackDensityConfig(box_grid_size=30.0), track_settings={},
+        track_config=TrackDensityConfig(box_grid_size=30.0), track_settings={"warm_core": WARM_CORE},
         ibtracs_file=None,
     )
 
@@ -313,3 +323,12 @@ def test_tracking_cli_reuses_a_published_zero_storm_track(tmp_path):
     assert outputs_complete(track, hist)
     hist.write_bytes(b"")
     assert not outputs_complete(track, hist)
+
+
+def test_tracking_needs_the_notebook_warm_core_table(tmp_path):
+    with pytest.raises(ValueError, match="warm_core"):
+        ensure_tracks(repo_root=tmp_path, track_root=tmp_path, cases=["case"], members=["EN00"],
+                      parsets=["set1"], settings={}, runner=lambda *a, **k: None)
+    with pytest.raises(ValueError, match="Unknown tracking methods"):
+        ensure_tracks(repo_root=tmp_path, track_root=tmp_path, cases=["case"], members=["EN00"],
+                      parsets=["set9"], settings={"warm_core": WARM_CORE}, runner=lambda *a, **k: None)

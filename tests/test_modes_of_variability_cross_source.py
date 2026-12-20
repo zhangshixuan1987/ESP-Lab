@@ -740,6 +740,13 @@ def _skill_function(observation):
     return score
 
 
+def _cohort(index, years, *, models="auto", min_members=4, excluded_models=None):
+    """select_nmme_cohort with the notebook settings spelled out."""
+    return select_nmme_cohort(
+        index, years, models=models, min_members=min_members, excluded_models=excluded_models or {},
+    )
+
+
 SPEC = {
     "A": (10, 1981, 2011, 3),
     "B": (10, 1982, 2010, 3),
@@ -751,7 +758,7 @@ SPEC = {
 
 def test_auto_cohort_keeps_models_that_cover_every_start_with_enough_members():
     index, _ = _index(SPEC)
-    subset, dropped = select_nmme_cohort(index, (1982, 2010))
+    subset, dropped = _cohort(index, (1982, 2010))
     assert sorted({label.split(":")[0] for label in subset.M.values}) == ["A", "B", "E"]
     assert set(dropped) == {"C", "D"}
     assert list(subset.Y.values) == list(range(1982, 2011))
@@ -761,19 +768,19 @@ def test_auto_cohort_keeps_models_that_cover_every_start_with_enough_members():
 
 def test_changing_the_years_changes_the_automatic_model_set():
     index, _ = _index(SPEC)
-    subset, dropped = select_nmme_cohort(index, (1991, 2009))
+    subset, dropped = _cohort(index, (1991, 2009))
     assert subset.attrs["nmme_models"] == "A,B,C,E"
     assert list(dropped) == ["D"]
 
 
 def test_explicit_models_must_cover_the_years():
     index, _ = _index(SPEC)
-    subset, _ = select_nmme_cohort(index, (1982, 2010), models=["B"])
+    subset, _ = _cohort(index, (1982, 2010), models=["B"])
     assert subset.attrs["nmme_models"] == "B"
     with pytest.raises(ValueError, match="do not cover"):
-        select_nmme_cohort(index, (1982, 2010), models=["C"])
+        _cohort(index, (1982, 2010), models=["C"])
     with pytest.raises(ValueError, match="not in the product"):
-        select_nmme_cohort(index, (1982, 2010), models=["Z"])
+        _cohort(index, (1982, 2010), models=["Z"])
 
 
 def test_multimodel_mean_weights_models_equally_not_members():
@@ -788,7 +795,7 @@ def test_multimodel_mean_weights_models_equally_not_members():
 
 def test_line_is_the_multimodel_forecast_and_band_spans_the_models():
     index, observation = _index(SPEC)
-    subset, _ = select_nmme_cohort(index, (1982, 2010))
+    subset, _ = _cohort(index, (1982, 2010))
     score = _skill_function(observation)
     skill = nmme_skill(subset, score)
     per_model = [score(subset.sel(M=[m for m in subset.M.values if m.startswith(name + ":")])) for name in "ABE"]
@@ -805,7 +812,7 @@ def test_line_is_the_multimodel_forecast_and_band_spans_the_models():
 
 def test_single_model_line_uses_its_ensemble_mean_and_member_band():
     index, observation = _index(SPEC)
-    subset, _ = select_nmme_cohort(index, (1982, 2010))
+    subset, _ = _cohort(index, (1982, 2010))
     skill = nmme_skill(subset, _skill_function(observation), model="A")
     assert skill.attrs["nmme_models"] == "A"
     assert int(skill.member_count.isel(L=0)) == 10
@@ -848,7 +855,7 @@ def test_model_sst_indices_remove_the_models_own_drift_and_include_eli():
 
 def test_keep_units_returns_each_models_skill_behind_the_band():
     index, observation = _index(SPEC)
-    subset, _ = select_nmme_cohort(index, (1982, 2010))
+    subset, _ = _cohort(index, (1982, 2010))
     skill = nmme_skill(subset, _skill_function(observation), keep_units=True)
     assert list(skill.corr_by_model.model.values) == ["A", "B", "E"]
     np.testing.assert_allclose(skill.corr_by_model.min("model").values, skill.corr_min.values)
@@ -900,19 +907,20 @@ def test_array_fingerprint_follows_values_and_coordinates():
     assert cross_source.array_fingerprint(base) != cross_source.array_fingerprint(base.assign_coords(time=[2001, 2002]))
 
 
-def test_excluded_models_are_left_out_of_every_automatic_cohort(monkeypatch, tmp_path):
+def test_excluded_models_are_left_out_of_every_automatic_cohort(tmp_path):
     from workflows.modes_of_variability import cross_source
 
-    assert "COLA-RSMAS-CCSM3" in cross_source.NMME_EXCLUDED_MODELS
-    monkeypatch.setattr(cross_source, "NMME_EXCLUDED_MODELS", {"A": "excluded: bad archive"})
     index, _ = _index(SPEC)
-    subset, dropped = select_nmme_cohort(index, (1982, 2010))
+    excluded = {"A": "excluded: bad archive"}
+    subset, dropped = _cohort(index, (1982, 2010), excluded_models=excluded)
     assert subset.attrs["nmme_models"] == "B,E"
     assert dropped["A"] == "excluded: bad archive"
     with pytest.raises(ValueError, match="bad archive"):
-        select_nmme_cohort(index, (1982, 2010), models=["A", "B"])
+        _cohort(index, (1982, 2010), models=["A", "B"], excluded_models=excluded)
+    # The member minimum is the caller's too.
+    assert "D" in _cohort(index, (1982, 2010), min_members=3)[0].attrs["nmme_models"]
 
-    # Saved skill is keyed on the exclusion list, so changing it rebuilds.
+    # Saved skill is keyed on the settings the notebook passes, exclusions included.
     model_file = tmp_path / "input.nc"
     model_file.write_text("v1")
     paths = {"seas": tmp_path / "skill.nc"}
@@ -922,13 +930,25 @@ def test_excluded_models_are_left_out_of_every_automatic_cohort(monkeypatch, tmp
         calls.append(1)
         return {"seas": xr.Dataset({"corr": ("L", [0.5])}, coords={"L": [1]})}
 
-    settings = {"models": "auto"}
+    settings = {"models": "auto", "min_members": 4, "nmme_excluded_models": sorted(excluded)}
     cross_source.load_or_build_nmme_skill(paths, build, inputs=[model_file], settings=settings)
     cross_source.load_or_build_nmme_skill(paths, build, inputs=[model_file], settings=settings)
     assert len(calls) == 1
-    monkeypatch.setattr(cross_source, "NMME_EXCLUDED_MODELS", {})
-    cross_source.load_or_build_nmme_skill(paths, build, inputs=[model_file], settings=settings)
+    cross_source.load_or_build_nmme_skill(
+        paths, build, inputs=[model_file], settings={**settings, "nmme_excluded_models": []})
     assert len(calls) == 2
+
+
+def test_nmme_notebooks_set_the_cohort_rules_themselves():
+    import json
+
+    for name in ("3a_sst_skill_ts", "4a_eli_skill_ts", "5a_atm_mov_analysis", "5a_ocn_mov_analysis"):
+        notebook = json.loads((Path(__file__).resolve().parents[1] / "jupyter" / f"{name}.ipynb").read_text())
+        code = "\n".join("".join(cell["source"]) for cell in notebook["cells"] if cell["cell_type"] == "code")
+        assert "NMME_MIN_MEMBERS = 4" in code, name
+        assert '"COLA-RSMAS-CCSM3": (' in code, name
+        assert "excluded_models=NMME_EXCLUDED_MODELS" in code, name
+        assert '"nmme_excluded_models": sorted(NMME_EXCLUDED_MODELS)' in code, name
 
 
 def test_nmme_regional_sst_cache_is_rebuilt_when_processing_options_change(tmp_path, monkeypatch):

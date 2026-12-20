@@ -474,9 +474,11 @@ def test_timeseries_axes_and_lines_use_matching_coordinates():
     assert "a.set_yticks(minor_yticks, minor=False)" not in plotting
     assert "a.plot(obs_djf.time.dt.year, obs_djf" in plotting
     assert "a.plot(psl_djf.time.dt.year, psl_djf" in plotting
-    for prefix in ("case", "smyle", "nmme"):
+    for prefix in ("case", "smyle"):
         assert f"ax_panel.plot({prefix}_datatime_plot," in plotting
         assert f"ax_panel.fill_between({prefix}_datatime_plot," in plotting
+    # NMME is scored on its own years, not drawn on the DJF time series.
+    assert "nmme_seas" not in plotting
 
 
 @pytest.mark.parametrize('mode,exists,calls,fails', [

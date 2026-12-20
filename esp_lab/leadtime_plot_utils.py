@@ -362,20 +362,11 @@ __all__ = [
 ]
 
 
-# CONUS zoom used by the lead-time RMSE notebooks (1b_atm layout): each season
-# is verified in forecast year 1 (upper block) and forecast year 2 (lower block).
-CONUS_EXTENT = (-125.0, -66.0, 24.0, 50.0)
-CONUS_SEASON_LEADS = (
-    {"season": "JJA", "init_month": 5, "year_leads": (3, 15)},
-    {"season": "SON", "init_month": 5, "year_leads": (6, 18)},
-    {"season": "DJF", "init_month": 11, "year_leads": (3, 15)},
-    {"season": "MAM", "init_month": 11, "year_leads": (6, 18)},
-)
 _MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
-def subset_conus(data, extent=CONUS_EXTENT):
-    """Return ``data`` cut to the CONUS box, with longitudes in -180..180."""
+def subset_conus(data, extent):
+    """Return ``data`` cut to ``extent`` = (lon0, lon1, lat0, lat1), longitudes in -180..180."""
     lon0, lon1, lat0, lat1 = extent
     if float(data.lon.max()) > 180:
         data = data.assign_coords(lon=((data.lon + 180) % 360) - 180).sortby("lon")
@@ -386,9 +377,9 @@ def subset_conus(data, extent=CONUS_EXTENT):
     return data.sel(lat=lat_slice)
 
 
-def conus_season_specs(init_months):
-    """Return the CONUS season rows available for the configured start months."""
-    return [spec for spec in CONUS_SEASON_LEADS if spec["init_month"] in set(init_months)]
+def conus_season_specs(season_leads, init_months):
+    """Return the CONUS season rows of ``season_leads`` available for the start months."""
+    return [spec for spec in season_leads if spec["init_month"] in set(init_months)]
 
 
 def plot_conus_rmse_panels(
@@ -399,6 +390,8 @@ def plot_conus_rmse_panels(
     levels,
     colorbar_label,
     title,
+    extent,
+    season_leads,
     cmap="YlOrRd",
     extend="max",
     tick_decimals=1,
@@ -409,7 +402,9 @@ def plot_conus_rmse_panels(
 
     ``fields_by_model[model][init_month]`` is a (L, lat, lon) map with seasonal
     lead coordinates (3 = first season). Columns are models; rows are the
-    seasons of ``CONUS_SEASON_LEADS`` for forecast years 1 and 2. A lead the
+    seasons of ``season_leads`` for forecast years 1 and 2: each entry is
+    ``{"season", "init_month", "year_leads": (year-1 lead, year-2 lead)}``.
+    ``extent`` = (lon0, lon1, lat0, lat1) is the map box. A lead the
     data lacks, or one with no finite values, is drawn as a grey panel showing
     ``missing_message``. Returns the figure.
     """
@@ -421,7 +416,7 @@ def plot_conus_rmse_panels(
     from matplotlib.colors import BoundaryNorm
     from matplotlib.offsetbox import AnchoredText
 
-    specs = conus_season_specs(init_months)
+    specs = conus_season_specs(season_leads, init_months)
     if not specs:
         raise ValueError(f"No CONUS season rows are defined for init_months={list(init_months)}")
     models = list(fields_by_model)
@@ -455,7 +450,7 @@ def plot_conus_rmse_panels(
                     ax.set_title(model_names.get(model, model), fontsize=font, fontweight="bold", pad=5)
                 data = fields_by_model[model].get(month)
                 panel = (
-                    subset_conus(data.sel(L=lead))
+                    subset_conus(data.sel(L=lead), extent)
                     if data is not None and lead in data.L.values else None
                 )
                 if panel is not None and bool(np.isfinite(panel).any()):
@@ -467,7 +462,7 @@ def plot_conus_rmse_panels(
                     ax.set_facecolor("0.94")
                     ax.text(0.5, 0.5, missing_message, transform=ax.transAxes, ha="center",
                             va="center", fontsize=font * 0.8, color="0.35", fontweight="bold")
-                ax.set_extent(CONUS_EXTENT, crs=projection)
+                ax.set_extent(extent, crs=projection)
                 for feature, kwargs in (
                     (cfeature.COASTLINE, {"linewidth": 0.6}),
                     (cfeature.BORDERS, {"linewidth": 0.4}),

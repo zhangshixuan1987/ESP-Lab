@@ -340,18 +340,7 @@ _SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 SST_INDEX_SCRIPT = _SCRIPTS_DIR / "run_process_sst_index.py"
 NATIVE_ELI_SCRIPT = _SCRIPTS_DIR / "run_process_native_eli.py"
 
-# Gridded CESM-SMYLE TS input stays at the production root, so a test output
-# root does not trigger a full rebuild from the raw CESM-SMYLE archive.
-SMYLE_BENCHMARK_DIR = Path("/global/cfs/cdirs/e3sm/S2S2D/s2d_diag/CESM-SMYLE")
 SMYLE_CACHE_TAG = "CESM-SMYLE"
-
-# E3SM case prefixes by cache tag, for the regridded SST-index processor.
-E3SM_CASE_PREFIXES = {
-    "JRA55_FOSIRL": "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_JRA55_FOSIRL",
-    "Reanalysis": "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_BruteForce",
-    "4DEnVarOcn": "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_4DEnVarOcn",
-    "4DEnVarLnd": "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_4DEnVarLnd",
-}
 
 
 def ensure_eli_inputs(
@@ -366,10 +355,12 @@ def ensure_eli_inputs(
     year_end: int,
     nlead: int,
     climatology_years: tuple[int, int],
-    eli_grid: str = "native",
-    e3sm_field: str = "TS",
-    raw_model_root: Path | str | None = None,
-    workers: int = 4,
+    eli_grid: str,
+    e3sm_field: str,
+    e3sm_case_prefixes: Mapping[str, str],
+    smyle_benchmark_dir: Path | str,
+    raw_model_root: Path | str | None,
+    workers: int,
     init_years: Mapping[str, Mapping[int, Sequence[int] | None] | None] | None = None,
     runner: Callable[..., Any] = subprocess.run,
 ) -> list[list[str]]:
@@ -384,6 +375,11 @@ def ensure_eli_inputs(
     from ``run_process_sst_index.py``; native E3SM ELI from
     ``run_process_native_eli.py``. Raises ``FileNotFoundError`` listing every
     file still missing afterwards, and returns the commands that were run.
+
+    Every choice comes from the notebook: ``e3sm_field`` is the E3SM field
+    for the regridded indices (native ELI always reads MPAS ocean temperature),
+    ``e3sm_case_prefixes`` maps each E3SM cache tag to its case prefix, and
+    ``smyle_benchmark_dir`` is the gridded CESM-SMYLE input.
 
     ``init_years`` maps an E3SM cache tag to its ``init_years_by_month``
     (as in ``E3SM_CASES``): a tag is built only for the months it covers, with
@@ -489,7 +485,7 @@ def ensure_eli_inputs(
                     commands.append([
                         *sst_index(init_months), "--sources", "smyle", "--regions", *regions,
                         "--smyle-outdir", str(diag_root / tag),
-                        "--smyle-benchmark-dir", str(SMYLE_BENCHMARK_DIR),
+                        "--smyle-benchmark-dir", str(smyle_benchmark_dir),
                         "--smyle-nens", str(nens),
                     ])
                 continue
@@ -498,12 +494,12 @@ def ensure_eli_inputs(
                 native_by_span.setdefault(key, []).append(tag)
                 regions.remove("ELI")
             if regions:
-                if tag not in E3SM_CASE_PREFIXES:
-                    raise KeyError(f"No E3SM case prefix known for cache tag {tag!r}")
+                if tag not in e3sm_case_prefixes:
+                    raise KeyError(f"No E3SM case prefix given for cache tag {tag!r}")
                 commands.append([
                     *sst_index(months, sparse, force), "--sources", "e3sm", "--regions", *regions,
                     "--outdir", str(diag_root),
-                    "--e3sm-case-prefix", E3SM_CASE_PREFIXES[tag],
+                    "--e3sm-case-prefix", e3sm_case_prefixes[tag],
                     "--e3sm-cache-tag", tag, "--e3sm-field", e3sm_field,
                     "--e3sm-nens", str(nens), "--eli-grid", "regridded",
                     *(["--e3sm-data-dir", str(raw_model_root)] if raw_model_root else []),

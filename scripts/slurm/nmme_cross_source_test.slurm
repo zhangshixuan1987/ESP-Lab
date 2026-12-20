@@ -28,6 +28,7 @@
 #   MODES="PDO NPGO AMO"   INIT_MONTHS="5 11"
 #   NMME_YEARS="1982 2010" CHECK_YEARS="1991 2009" (empty = skip the check)
 #   NMME_MODELS="auto"     (or a list of model folder names)
+#   NMME_MIN_MEMBERS=4     NMME_EXCLUDED_MODELS="COLA-RSMAS-CCSM3" (empty = none)
 #   SINGLE_MODEL=""        (e.g. CMC1-CanCM3: also draw that model alone)
 #   NMME_ROOT, DIAG_ROOT, PYTHON (default: python on PATH),
 #   E3SM_ENV_SCRIPT (sourced first when set), SBATCH_ACCOUNT (your allocation)
@@ -43,9 +44,11 @@ INIT_MONTHS="${INIT_MONTHS:-5 11}"
 NMME_YEARS="${NMME_YEARS:-1982 2010}"
 CHECK_YEARS="${CHECK_YEARS-1991 2009}"
 NMME_MODELS="${NMME_MODELS:-auto}"
+NMME_MIN_MEMBERS="${NMME_MIN_MEMBERS:-4}"
+NMME_EXCLUDED_MODELS="${NMME_EXCLUDED_MODELS-COLA-RSMAS-CCSM3}"
 SINGLE_MODEL="${SINGLE_MODEL:-}"
 PYTHON="${PYTHON:-python}"
-export ESP_LAB_ROOT OUTPUT_ROOT NMME_ROOT DIAG_ROOT MODES INIT_MONTHS NMME_YEARS CHECK_YEARS NMME_MODELS SINGLE_MODEL PYTHON
+export ESP_LAB_ROOT OUTPUT_ROOT NMME_ROOT DIAG_ROOT MODES INIT_MONTHS NMME_YEARS CHECK_YEARS NMME_MODELS NMME_MIN_MEMBERS NMME_EXCLUDED_MODELS SINGLE_MODEL PYTHON
 
 if [[ "${NMME_MODELS}" == "auto" ]]; then
   MODEL_LIST=$(cd "${NMME_ROOT}" && for d in */sst; do echo "${d%/sst}"; done | sort | tr '\n' ' ')
@@ -107,7 +110,8 @@ if [[ "${STEP}" == "render" ]]; then
   failed=0
   run_render() {
     "${PYTHON}" scripts/render_nmme_comparison.py --diag-root "${DIAG_ROOT}" \
-      --nmme-root "${roots[@]}" --modes ${MODES} --init-months ${INIT_MONTHS} "$@" \
+      --nmme-root "${roots[@]}" --modes ${MODES} --init-months ${INIT_MONTHS} \
+      --min-members "${NMME_MIN_MEMBERS}" --excluded-models ${NMME_EXCLUDED_MODELS} "$@" \
       || { echo "Render failed: $*" >&2; failed=1; }
   }
   read -r y0 y1 <<< "${NMME_YEARS}"

@@ -339,15 +339,15 @@ def common_valid_target_years_seasonal(
     obs_da,
     leads,
     *,
-    require_all_members=False,
+    require_all_members,
 ):
     """Return identical valid target-year cohorts for several hindcasts.
 
     The intersection is computed independently for each lead. A model year is
     valid when its verification time is defined and its ensemble index has
-    finite data. By default at least one member must be present; with
-    ``require_all_members=True`` every member must contain some finite spatial
-    data. The matching observed month/year must also contain a finite value.
+    finite data. With ``require_all_members=False`` at least one member must be
+    present; with ``True`` every member must contain some finite spatial data
+    (the caller's choice, set in the notebook). The matching observed month/year must also contain a finite value.
     """
     if set(model_indices) != set(model_times):
         raise ValueError("model_indices and model_times must have identical keys.")

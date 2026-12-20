@@ -6,7 +6,7 @@
 #   ACCOUNT=<allocation> bash scripts/slurm/submit_all_workflows.sh
 #
 # Stage 0 (no dependencies): 0 (CESM-SMYLE benchmark)
-# Stage A: 1a (lnd), 4a, 7a at once; 1a (atm/ocn/ice), 3a, 5a, 6a after
+# Stage A: 1a (lnd/ice), 4a, 7a at once; 1a (atm/ocn), 3a, 5a, 6a after
 #          stage 0, because they read the benchmark it writes
 # Stage B (after stage A):    1b, 1d, 2a, 3b, 4b + 4c, 5b, 6b, 7b
 # Stage C: 1c after 1b; 2b after 1d
@@ -87,7 +87,7 @@ stage_a=("${s0_benchmark}")
 stage_a+=("$(submit a_1a_atm 4 12:00:00 "${s0_benchmark}")")
 stage_a+=("$(submit a_1a_ocn 3 12:00:00 "${s0_benchmark}")")
 stage_a+=("$(submit a_1a_lnd 3 12:00:00)")
-stage_a+=("$(submit a_1a_ice 3 12:00:00 "${s0_benchmark}")")
+stage_a+=("$(submit a_1a_ice 3 12:00:00)")
 stage_a+=("$(submit a_3a 1 12:00:00 "${s0_benchmark}")")
 stage_a+=("$(submit a_4a 1 06:00:00)")
 stage_a+=("$(submit a_5a 4 12:00:00 "${s0_benchmark}")")

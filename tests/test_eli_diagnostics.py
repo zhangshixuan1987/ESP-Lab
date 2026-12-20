@@ -302,6 +302,15 @@ def _eli_input_kwargs(tmp_path, **overrides):
         year_end=2018,
         nlead=24,
         climatology_years=(1981, 2010),
+        eli_grid="native",
+        e3sm_field="TS",
+        e3sm_case_prefixes={
+            "JRA55_FOSIRL": "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_JRA55_FOSIRL",
+            "Reanalysis": "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_BruteForce",
+        },
+        smyle_benchmark_dir=tmp_path / "smyle_benchmark",
+        raw_model_root=None,
+        workers=4,
     )
     kwargs.update(overrides)
     return kwargs
@@ -398,13 +407,13 @@ def test_ensure_eli_inputs_smyle_and_nino34_commands(tmp_path):
     assert all("--force" in cmd for cmd in commands)
     smyle = by_source["smyle"]
     assert smyle[smyle.index("--regions") + 1: smyle.index("--regions") + 3] == ["ELI", "Nino3.4"]
-    assert smyle[smyle.index("--smyle-benchmark-dir") + 1] == str(eli_diagnostics.SMYLE_BENCHMARK_DIR)
+    assert smyle[smyle.index("--smyle-benchmark-dir") + 1] == str(kwargs["smyle_benchmark_dir"])
     assert smyle[smyle.index("--smyle-outdir") + 1] == str(tmp_path / "CESM-SMYLE")
     e3sm = by_source["e3sm"]
     # Native ELI goes to the native processor; the regridded run only does Niño3.4.
     assert e3sm[e3sm.index("--regions") + 1: e3sm.index("--outdir")] == ["Nino3.4"]
     assert e3sm[e3sm.index("--e3sm-field") + 1] == "TS"
-    assert e3sm[e3sm.index("--e3sm-case-prefix") + 1] == eli_diagnostics.E3SM_CASE_PREFIXES["JRA55_FOSIRL"]
+    assert e3sm[e3sm.index("--e3sm-case-prefix") + 1] == kwargs["e3sm_case_prefixes"]["JRA55_FOSIRL"]
 
 
 def test_ensure_eli_inputs_require_mode_never_builds(tmp_path):

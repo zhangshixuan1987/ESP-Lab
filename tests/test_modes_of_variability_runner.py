@@ -746,7 +746,8 @@ def test_monthly_skill_scores_every_lead_and_averages():
     leads = ms.common_leads({"a": index, "b": index}, 24)
     assert leads == list(range(1, 25))
     skill, cohorts = ms.monthly_lead_skill({"a": index}, {"a": time}, OBS, leads=leads,
-                                           climatology=(1981, 1998), detrend=False)
+                                           climatology=(1981, 1998), detrend=False,
+                                           require_all_members=False)
     assert skill["a"].sizes["L"] == 24 and len(cohorts[1]) == 20
     assert float(skill["a"].corr.min()) > 0.8
     average = ms.all_init_average({5: skill, 11: skill})

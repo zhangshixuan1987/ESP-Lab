@@ -221,7 +221,10 @@ def test_compute_reference_skill_accepts_raw_and_anomaly_references():
         },
         2000,
         2007,
+        nleadavg=1,
+        resamp=0,
         detrend=False,
+        monthly=False,
     )
 
     assert list(skill.reference.values) == ["HadISST1.1", "PSL"]

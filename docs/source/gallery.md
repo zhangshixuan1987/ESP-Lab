@@ -19,17 +19,18 @@ filtered by driving index or mode.
 
 | Section | Figures | Rows | Buttons | Produced by |
 |---|---:|---|---|---|
-| Lead-time ACC | 35 | TREFHT, TS, PRECT, PSL, SST, SSS, OHC700, H2OSNO, H2OSOI, TWS | ACC Skill Map, Model Compare, Difference, Sample Period Sensitivity, Case Difference | `1a_atm`, `1a_ocn`, `1a_lnd` |
-| Lead-time RMSE | 71 | the same 10 fields | RMSE Skill Map (Global/CONUS), nRMSE Difference, Case Difference, Total RMSE (Global/CONUS), RMSE Difference (May/Nov) | `1b_*`, `1c_*` |
-| Regional ACC / nRMSE | 84 | atmosphere, ocean, and land fields | Global, Land, Ocean, Tropics, NH/SH Extratropics, CONUS, North America, Eurasia | `2a` |
-| SST Index | 26 | 13 indices (Niño1+2, Niño3, Niño3.4, Niño4, ONI, RONI, TNI, IOD, TNA, TSA, AtlNino, AtlMDR, Pacific warm pool) | ACC Skill, Time Series | `3a` |
-| Modes of Variability | 72 | 12 modes (NAM, NAO, SAM, PNA, NPO, EA, SCA, PSA1, PSA2, PDO, NPGO, AMO) | Skill vs Lead, PC Time Series, EOF Year 1/2, Teleconnection May/Nov | `5a_atm`, `5a_ocn` |
-| ELI | 6 | ELI diagnostics | ACC / nRMSE Skill, Time Series, Leadtime Climatology, NMME Benchmark, Niño3.4 vs ELI | `4a`, `4b` |
-| Initial Shock | 28 | TREFHT, TS, PRECT, PSL | Lead Y1/Y2 and Monthly Heatmaps, Seasonal Abs Change, Seasonal Scatter, May/Nov Anomaly | `6a`, `6b` |
+| Lead-time ACC | 39 | TREFHT, TS, PRECT, PSL, SST, SSS, OHC700, H2OSNO, H2OSOI, TWS, SIC (NH/SH) | ACC Skill Map, Model Compare, Difference, Sample Period Sensitivity, Case Difference | `1a_atm`, `1a_ocn`, `1a_lnd`, `1a_ice` |
+| Lead-time RMSE | 81 | the 10 atmosphere, ocean, and land fields | RMSE Skill Map (Global/CONUS), nRMSE Difference, Case Difference, Total RMSE (Global/CONUS), RMSE Difference (per start month) | `1b_*`, `1c_*` |
+| Lead-time Probabilistic Skill | 135 | the same 12 fields as Lead-time ACC | RPSS, CRPSS, ROCSS (upper/lower), and Spread/RMSE maps; RPSS (CONUS); Case and Paired Differences; Reliability; Rank Histogram | `1d_atm`, `1d_ocn`, `1d_lnd`, `1d_ice` |
+| Regional ACC / nRMSE | 174 | atmosphere, ocean, land, and sea-ice fields, each with a probabilistic row | Global, Land, Ocean, Tropics, NH/SH Extratropics, CONUS, North America, Eurasia, ocean basins, polar caps, and more | `2a_*` (ACC / nRMSE), `2b_*` (probabilistic) |
+| SST Index | 39 | 13 indices (Niño1+2, Niño3, Niño3.4, Niño4, ONI, RONI, TNI, IOD, TNA, TSA, AtlNino, AtlMDR, Pacific warm pool) | ACC Skill, ACC Skill vs NMME, Time Series | `3a` |
+| Modes of Variability | 84 | 12 modes (NAM, NAO, SAM, PNA, NPO, EA, SCA, PSA1, PSA2, PDO, NPGO, AMO) | Skill vs Lead, Skill vs NMME, PC Time Series, EOF Year 1/2, Teleconnection May/Nov | `5a_atm`, `5a_ocn` |
+| ELI | 6 | ELI diagnostics | ACC / nRMSE Skill, ACC / nRMSE vs NMME, Time Series, Leadtime Climatology, Niño3.4 vs ELI (DJF/JJA) | `4a`, `4b` |
+| Initial Shock | 63 | TREFHT, TS, PRECT, PSL, SST, SSS, OHC700, SIC (Arctic/Antarctic) | Lead Y1/Y2 and Monthly Heatmaps, Seasonal Abs Change, Seasonal Scatter, May/Nov Anomaly | `6a_*`, `6b_*` |
 | Teleconnections | 624 | 26 drivers (SST indices, ELI, and modes) × 8 fields | Correlation Map, Summary, Taylor Diagram | `3b`, `4c`, `5b_atm`, `5b_ocn` |
-| Tropical Cyclones | 5 | tropical cyclones | Method, Sanity, Trajectory, and Lead-time Compare, ENSO Regression Map | `7a`, `7b` |
+| Tropical Cyclones | 8 | tropical cyclones | Method, Sanity, Trajectory, and Lead-time Compare, ENSO Regression Map | `7a`, `7b` |
 
-Counts are from the September 2026 final pass, including the later land RMSE additions (951 figures).
+Counts are from the December 2026 production run (1,253 figures).
 
 ## Example figures
 
