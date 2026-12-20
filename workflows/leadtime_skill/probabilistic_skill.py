@@ -461,22 +461,41 @@ def map_products(
     return maps, significance, area
 
 
+def jointly_valid(A: xr.Dataset, B: xr.Dataset) -> tuple[xr.Dataset, xr.Dataset]:
+    """Two systems' scores on their common start years, each area-sum term kept only
+    where both systems have its numerator and denominator in that year and cell.
+
+    A cell valid in some years for both systems (``common_valid``) can still be
+    scored by only one of them in a given year; pooling such sums would compare
+    different samples under the same start-year label.
+    """
+    A, B = ps.common_years(A, B)
+    A, B = xr.align(A, B, join="exact")
+    A, B = A.copy(), B.copy()
+    for num, den in ps.AREA_SUM_TERMS.values():
+        keep = A[num].notnull() & A[den].notnull() & B[num].notnull() & B[den].notnull()
+        for term in (num, den):
+            A[term] = A[term].where(keep)
+            B[term] = B[term].where(keep)
+    return A, B
+
+
 def paired_differences(
     scores_by_key: Mapping[tuple[str, int], xr.Dataset], pairs: Sequence[tuple[str, str]],
     region: Mapping[str, object], *, metrics: Sequence[str] = ("rpss", "crpss", "spread_ratio"),
     n_boot: int = 1000, block: int = 1, seed: int = 0, land_mask: xr.DataArray | None = None,
 ) -> dict[tuple[str, str, int], dict[str, np.ndarray]]:
-    """2.5/50/97.5 percentiles of area-score differences A - B over their common start years and cells."""
+    """2.5/50/97.5 percentiles of area-score differences A - B, paired year by year and cell by cell
+    (:func:`jointly_valid`)."""
     out = {}
     months = sorted({m for _, m in scores_by_key})
     for a, b in pairs:
         for month in months:
             if (a, month) not in scores_by_key or (b, month) not in scores_by_key:
                 continue
-            A, B = scores_by_key[(a, month)], scores_by_key[(b, month)]
-            keep = common_valid({0: A, 1: B})
-            sums_a = regional_yearly_sums(A, region, keep=keep, land_mask=land_mask)
-            sums_b = regional_yearly_sums(B, region, keep=keep, land_mask=land_mask)
+            A, B = jointly_valid(scores_by_key[(a, month)], scores_by_key[(b, month)])
+            sums_a = regional_yearly_sums(A, region, land_mask=land_mask)
+            sums_b = regional_yearly_sums(B, region, land_mask=land_mask)
             out[(a, b, month)] = {
                 metric: ps.paired_bootstrap(lambda s, m=metric: ps.area_skill(s, m), sums_a, sums_b,
                                             n=n_boot, block=block, seed=seed)

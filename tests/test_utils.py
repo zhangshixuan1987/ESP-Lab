@@ -912,6 +912,28 @@ def test_overrides_rewrite_the_active_assignment_only():
         apply_overrides(nb, {"missing": "1"})
 
 
+def test_execute_notebook_overrides_whole_multiline_assignment():
+    # A multiline dict (REGIONS in 2b_ice, E3SM_CASES in 5a) is replaced in full,
+    # so the executed copy stays valid Python; magics do not get in the way.
+    import ast
+
+    source = ('%%time\nREGIONS = {\n    "arctic": (0, 360, 50, 90),\n    "antarctic": (0, 360, -90, -50),\n}\n'
+              'HEMISPHERE = "NH"  # or "SH"\nprint(REGIONS)')
+    nb = nbformat.v4.new_notebook()
+    nb.cells = [nbformat.v4.new_code_cell(source)]
+    apply_overrides(nb, {"REGIONS": "{'arctic': (0, 360, 60, 90)}", "HEMISPHERE": "SH"})
+    assert nb.cells[0].source.splitlines() == [
+        "%%time", "REGIONS = {'arctic': (0, 360, 60, 90)}", "HEMISPHERE = 'SH'", "print(REGIONS)",
+    ]
+    ast.parse("\n".join(nb.cells[0].source.splitlines()[1:]))
+
+    # In a cell that does not parse, a multiline assignment is refused, not half-replaced.
+    broken = nbformat.v4.new_notebook()
+    broken.cells = [nbformat.v4.new_code_cell("x = $bad\nCASES = {\n    'a': 1,\n}")]
+    with pytest.raises(ValueError, match="spans several lines"):
+        apply_overrides(broken, {"CASES": "{}"})
+
+
 # ------------------------------------------------------------------------
 # dask util
 # ------------------------------------------------------------------------

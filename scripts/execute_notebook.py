@@ -2,9 +2,9 @@
 """Execute a workflow notebook with its "change one line" settings overridden.
 
 Workflow notebooks select what they run with plain assignments in their setup
-cell (``field = "TS"``, ``HEMISPHERE = "NH"``). ``--set NAME=VALUE`` rewrites the
-first uncommented ``NAME = ...`` line of the notebook to ``NAME = VALUE`` (VALUE
-is a Python literal; a bare word is quoted), so batch jobs can run every field
+cell (``field = "TS"``, ``HEMISPHERE = "NH"``). ``--set NAME=VALUE`` replaces the
+first uncommented ``NAME = ...`` statement of the notebook, all of its lines, with
+``NAME = VALUE`` (VALUE is a Python literal; a bare word is quoted), so batch jobs can run every field
 without editing the committed notebook. The executed copy is written to
 ``--output``; the source notebook is left untouched.
 
@@ -33,19 +33,69 @@ def _literal(value: str) -> str:
         return repr(value)
 
 
+def _assignment_spans(source: str) -> list[tuple[str, int, int]] | None:
+    """(name, first line, last line), 0-based, of every simple ``NAME = ...`` in ``source``.
+
+    IPython magic and shell lines are blanked first so the cell parses with its
+    line numbers intact. Returns None if the cell still is not valid Python.
+    """
+    lines = [
+        "" if line.lstrip().startswith(("%", "!")) else line
+        for line in source.splitlines()
+    ]
+    try:
+        tree = ast.parse("\n".join(lines))
+    except SyntaxError:
+        return None
+    spans = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target = node.target
+        else:
+            continue
+        if isinstance(target, ast.Name):
+            spans.append((target.id, node.lineno - 1, node.end_lineno - 1))
+    return sorted(spans, key=lambda span: span[1])
+
+
 def apply_overrides(notebook, overrides: dict[str, str]) -> None:
-    """Rewrite the first uncommented assignment of each name; raise if one is missing."""
+    """Replace the first uncommented assignment of each name; raise if one is missing.
+
+    The whole statement is replaced, however many lines it spans (a multiline
+    dictionary such as ``REGIONS = {...}`` included), so the executed copy stays
+    valid Python.
+    """
     remaining = dict(overrides)
     for cell in notebook.cells:
         if cell.cell_type != "code" or not remaining:
             continue
         lines = cell.source.splitlines()
-        for i, line in enumerate(lines):
-            for name in list(remaining):
-                match = re.match(rf"^(\s*){re.escape(name)}\s*=(?!=)", line)
-                if match:
-                    lines[i] = f"{match.group(1)}{name} = {_literal(remaining.pop(name))}"
-                    break
+        spans = _assignment_spans(cell.source)
+        replacements = []
+        for name in list(remaining):
+            if spans is not None:
+                span = next(((first, last) for target, first, last in spans if target == name), None)
+            else:
+                # Cell is not plain Python: rewrite a one-line assignment only.
+                span = None
+                for i, line in enumerate(lines):
+                    if re.match(rf"^\s*{re.escape(name)}\s*=(?!=)", line):
+                        try:
+                            ast.parse(line.strip())
+                        except SyntaxError:
+                            raise ValueError(
+                                f"Cannot safely override {name!r}: its assignment spans several lines "
+                                "in a cell that does not parse as Python"
+                            ) from None
+                        span = (i, i)
+                        break
+            if span is not None:
+                replacements.append((span, name, _literal(remaining.pop(name))))
+        for (first, last), name, value in sorted(replacements, reverse=True):
+            indent = re.match(r"^\s*", lines[first]).group(0)
+            lines[first:last + 1] = [f"{indent}{name} = {value}"]
         cell.source = "\n".join(lines)
     if remaining:
         raise ValueError(f"No assignment found for {sorted(remaining)}")

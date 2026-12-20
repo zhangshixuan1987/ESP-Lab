@@ -103,6 +103,28 @@ def test_regional_probabilistic_figures_apply_prepare_scores(tmp_path):
     assert seen == [workflow.PROB_SKILL_VERSION] * 2
 
 
+def test_paired_differences_pair_years_and_cells():
+    # Same scores for both systems, except B misses one cell in one year and has an extra
+    # start year: the paired difference must be exactly zero (same samples on both sides).
+    rng = np.random.default_rng(0)
+    ny, nl = 8, 2
+    coords = {"Y": np.arange(1980, 1980 + ny), "L": [3, 6], "lat": [-10.0, 10.0], "lon": [0.0, 10.0]}
+    dims = ("Y", "L", "lat", "lon")
+    A = xr.Dataset({name: (dims, rng.uniform(0.1, 1.0, (ny, nl, 2, 2)))
+                    for terms in ps.AREA_SUM_TERMS.values() for name in terms}, coords=coords)
+    B = A.copy(deep=True)
+    for term in ("rps", "crps", "total_var"):
+        B[term][2, :, 0, 0] = np.nan          # one year, one cell missing in B only
+    extra = B.isel(Y=[0]).assign_coords(Y=[1979])
+    B = xr.concat([extra, B], dim="Y")      # B covers one more start year
+    region = {"bounds": (0, 360, -90, 90), "mask": None, "label": "All"}
+    out = workflow.paired_differences({("A", 5): A, ("B", 5): B}, [("A", "B")], region, n_boot=20)
+    for metric, values in out[("A", "B", 5)].items():
+        np.testing.assert_allclose(values, 0.0, atol=1e-12, err_msg=metric)
+    jA, jB = workflow.jointly_valid(A, B)
+    assert list(jA.Y.values) == list(A.Y.values) and bool(jA["rps"][2, 0, 0, 0].isnull())
+
+
 def test_load_probabilistic_skill_rejects_different_sparse_years(tmp_path):
     kwargs = dict(years=(1980, 1985), climatology_years=(1981, 2010), grid="5x5deg", detrend=True)
     path = workflow.probabilistic_skill_path(tmp_path, "test", "atm", "TS", 5, n_years=3, **kwargs)
