@@ -26,7 +26,7 @@ Test classes
 
 Run
 ---
-    cd /global/homes/z/zhan391/code/ESP-Lab
+    cd /path/to/ESP-Lab
     conda run -n e3sm_analysis python3 -m pytest tests/test_ic_core.py -v --override-ini="addopts="
 """
 

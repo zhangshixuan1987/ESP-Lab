@@ -68,7 +68,7 @@ Typical E3SM use
     from esp_lab import data_access_e3sm as data_access
 
     field = "TREFHT"
-    data_dir = "/pscratch/sd/z/zhan391/e3sm_project/E3SMv3_S2D"
+    data_dir = "/path/to/E3SMv3_S2D"  # or str(env_paths.raw_model_root())
     case_prefix = "WCYCL20TR_ne30pg2_r05_IcoswISC30E3r5_JRA55_FOSIRL"
     members = [f"EN{i:02d}" for i in range(10)]
     # One start month per array: skill functions score a single start month.
