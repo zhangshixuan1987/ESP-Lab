@@ -743,3 +743,65 @@ def test_reference_cache_identity_records_scale_offset_and_flag_mask(tmp_path):
             paths=[], cfg={**cfg, "offset": 273.15}, field="H2OSNO", depth_range_m=None,
             grid=None, expected=expected, output_path=tmp_path / "reference.nc",
         )
+
+
+
+def _costg_like_reference():
+    time = pd.to_datetime([
+        "2011-09-16", "2011-10-16", "2011-10-31", "2011-12-28",
+        "2015-04-16", "2015-04-27", "2015-07-15",
+    ])
+    values = np.arange(len(time) * 4, dtype=float).reshape(len(time), 2, 2)
+    return xr.DataArray(
+        values, dims=("time", "lat", "lon"),
+        coords={"time": time, "lat": [0.0, 1.0], "lon": [0.0, 1.0]},
+        attrs={"units": "mm"}, name="TWS",
+    )
+
+
+def test_costg_shifted_solutions_go_to_their_nominal_months():
+    da = _costg_like_reference()
+    out = land_skill.assign_nominal_months(da, "C3S_TWSA")
+
+    months = out.time.dt.strftime("%Y-%m").values.tolist()
+    assert months == [
+        "2011-09", "2011-10", "2011-11", "2011-12", "2015-04", "2015-05", "2015-07",
+    ]
+    # October 2011 and April 2015 stand-ins move; December 2011 stays put.
+    assert out.time.values[2] == np.datetime64("2011-11-16")
+    assert out.time.values[5] == np.datetime64("2015-05-16")
+    assert out.time.values[3] == da.time.values[3]
+    # Values are not averaged or altered, and original dates are kept.
+    np.testing.assert_array_equal(out.values, da.values)
+    np.testing.assert_array_equal(out.solution_date.values, da.time.values)
+    assert out.attrs["units"] == "mm"
+    assert "2011-10-31" in out.attrs["nominal_month_overrides"]
+
+
+def test_repeated_month_without_producer_assignment_raises():
+    da = _costg_like_reference()
+    with pytest.raises(ValueError, match=r"2011-10: 2011-10-16, 2011-10-31"):
+        land_skill.assign_nominal_months(da, "OTHER_PRODUCT")
+    shifted = da.assign_coords(time=pd.to_datetime([
+        "2011-09-16", "2011-10-16", "2011-10-30", "2011-12-28",
+        "2015-04-16", "2015-04-27", "2015-07-15",
+    ]))
+    with pytest.raises(ValueError, match="NOMINAL_MONTH_OVERRIDES"):
+        land_skill.assign_nominal_months(shifted, "C3S_TWSA")
+
+
+def test_products_without_overrides_are_unchanged():
+    da = _costg_like_reference().isel(time=[0, 1, 3, 4, 6])
+    out = land_skill.assign_nominal_months(da, "C3S_SWE")
+    assert out.identical(da)
+
+
+def test_nominal_month_overrides_enter_reference_identity_only_for_their_product():
+    base = {"scale": 1.0, "offset": 0.0}
+    assert "nominal_month_overrides" not in land_input_cache.reference_conversion(
+        {**base, "product": "C3S_SWE"}
+    )
+    conversion = land_input_cache.reference_conversion({**base, "product": "C3S_TWSA"})
+    assert json.loads(conversion["nominal_month_overrides"]) == {
+        "2011-10-31": "2011-11", "2015-04-27": "2015-05",
+    }

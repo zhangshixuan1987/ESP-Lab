@@ -182,15 +182,23 @@ def raw_source_identity(
     return identity
 
 
-def reference_conversion(cfg: Mapping) -> dict[str, float | bool]:
-    """Return the reference settings that :func:`_load_reference` applies to values."""
-    return {
+def reference_conversion(cfg: Mapping) -> dict[str, float | bool | str]:
+    """Return the reference settings that :func:`_load_reference` applies to values.
+
+    The producer's nominal-month overrides are recorded only for products that
+    have them, so other references keep their existing cache identity.
+    """
+    conversion: dict[str, float | bool | str] = {
         "scale": float(cfg.get("scale", 1.0)),
         "offset": float(cfg.get("offset", 0.0)),
         "mask_negative_categorical_flags": bool(
             cfg.get("mask_negative_categorical_flags", False)
         ),
     }
+    overrides = land_skill.nominal_month_overrides(cfg.get("product"))
+    if overrides:
+        conversion["nominal_month_overrides"] = canonical_json(overrides)
+    return conversion
 
 
 def expected_attrs(
@@ -359,9 +367,10 @@ def _load_reference(paths: Sequence[Path], cfg: Mapping, field: str,
     if cfg["variable"] not in dataset:
         dataset.close()
         raise KeyError(f"{cfg['variable']!r} not found in raw reference")
-    da = standardize_reference_coordinates(dataset[cfg["variable"]]).chunk(
-        {"time": 24, "lat": 90, "lon": 180}
-    )
+    da = land_skill.assign_nominal_months(
+        standardize_reference_coordinates(dataset[cfg["variable"]]),
+        cfg.get("product"),
+    ).chunk({"time": 24, "lat": 90, "lon": 180})
     da = (da * float(cfg.get("scale", 1.0)) + float(cfg.get("offset", 0.0))).rename(field)
     if cfg.get("mask_negative_categorical_flags", False):
         da = land_skill.mask_c3s_swe_flags(da)

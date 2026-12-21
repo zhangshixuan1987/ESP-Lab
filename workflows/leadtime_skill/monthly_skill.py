@@ -434,7 +434,10 @@ def _load_land_reference(
     if variable not in source:
         source.close()
         raise KeyError(f"Land reference does not contain {variable!r}")
-    data = land_input_cache.standardize_reference_coordinates(source[variable])
+    data = land_skill.assign_nominal_months(
+        land_input_cache.standardize_reference_coordinates(source[variable]),
+        cfg.get("product"),
+    )
     data = (data * float(cfg.get("scale", 1.0)) + float(cfg.get("offset", 0.0))).rename(field)
     if cfg.get("mask_negative_categorical_flags", False):
         data = land_skill.mask_c3s_swe_flags(data)

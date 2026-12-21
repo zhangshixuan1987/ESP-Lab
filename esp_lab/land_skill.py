@@ -422,6 +422,74 @@ def get_land_variable_spec(field: str) -> LandVariableSpec:
         raise ValueError(f"Unsupported land field {field!r}. Available fields: {valid}") from exc
 
 
+# Shifted-window solutions that the data producer assigns to a nominal month
+# other than the one holding their mid-point date, keyed by reference product.
+# C3S TWSA v1.0 is built from COST-G RL02 GRACE/GRACE-FO solutions; its Product
+# User Guide (PUGS, https://confluence.ecmwf.int/x/7ZKuHg) lists these as
+# stand-ins for months without a regular solution (GRACE battery-management
+# gaps): window 2011-10-16..2011-11-15 "considered as 11/2011 solution" and
+# window 2015-04-12..2015-05-11 "considered as 05/2015 solution".
+NOMINAL_MONTH_OVERRIDES: dict[str, dict[str, str]] = {
+    "C3S_TWSA": {
+        "2011-10-31": "2011-11",
+        "2015-04-27": "2015-05",
+    },
+}
+
+
+def nominal_month_overrides(product: str | None) -> dict[str, str]:
+    """Return the producer's nominal-month assignments for ``product``."""
+    return dict(NOMINAL_MONTH_OVERRIDES.get(str(product), {}))
+
+
+def validate_unique_months(da: xr.DataArray) -> xr.DataArray:
+    """Require at most one record per calendar month; never average or pick one."""
+    keys = da.time.dt.strftime("%Y-%m").values
+    _, counts = np.unique(keys, return_counts=True)
+    if np.any(counts > 1):
+        repeated = sorted({key for key in keys if (keys == key).sum() > 1})
+        dates = (
+            da["solution_date"] if "solution_date" in da.coords else da.time
+        ).dt.strftime("%Y-%m-%d").values
+        details = "; ".join(
+            f"{month}: {', '.join(dates[keys == month])}" for month in repeated
+        )
+        raise ValueError(
+            "Reference has more than one record in the same calendar month "
+            f"({details}). If the producer assigns one of them to another "
+            "month, add it to land_skill.NOMINAL_MONTH_OVERRIDES."
+        )
+    return da
+
+
+def assign_nominal_months(da: xr.DataArray, product: str | None) -> xr.DataArray:
+    """Place each record in its producer-defined nominal month.
+
+    Records listed in :data:`NOMINAL_MONTH_OVERRIDES` for ``product`` (keyed by
+    their original ``YYYY-MM-DD`` date) move to the 16th of their nominal
+    month; all others keep their timestamp. The original dates are kept in a
+    ``solution_date`` coordinate. Every product is then checked for one record
+    per calendar month. Missing months stay missing.
+    """
+    original = da.time.values
+    overrides = nominal_month_overrides(product)
+    if overrides:
+        dates = da.time.dt.strftime("%Y-%m-%d").values
+        times = original.copy()
+        for i, date in enumerate(dates):
+            if date in overrides:
+                year, month = map(int, overrides[date].split("-"))
+                stamp = original[i]
+                times[i] = (
+                    np.datetime64(f"{year:04d}-{month:02d}-16", "ns")
+                    if isinstance(stamp, np.datetime64)
+                    else type(stamp)(year, month, 16)
+                )
+        da = da.assign_coords(time=times, solution_date=("time", original))
+        da.attrs["nominal_month_overrides"] = canonical_json(overrides)
+    return validate_unique_months(da.sortby("time"))
+
+
 def mask_c3s_swe_flags(da: xr.DataArray) -> xr.DataArray:
     """Mask C3S SWE categorical flags while retaining physical zero snow.
 
