@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
+from esp_lab import land_input_cache
 from esp_lab import probabilistic_skill as ps
 from esp_lab import stats
 from esp_lab.case_coverage import case_init_years as coverage_init_years
@@ -197,6 +198,20 @@ def probabilistic_skill_path(
     return diagnostic_dir(tag, "leadtime_prob", "skill", realm, field, name, root=output_root)
 
 
+def _input_identity(realm: str, attrs: Mapping, *, observation: bool = False) -> str:
+    """Identity of a prepared input, as recorded in a probabilistic-skill cache.
+
+    Land inputs use their whole preparation contract, so a changed conversion
+    or month assignment rebuilds the scores; other realms keep the identity
+    their preparation step records.
+    """
+    if realm == LAND_REALM:
+        return land_input_cache.prepared_file_identity(attrs)
+    if observation:
+        return str(attrs.get("observation_data_identity", attrs.get("source_data_identity", "")))
+    return str(attrs.get("source_data_identity", ""))
+
+
 def _expected_attrs(*, tag, realm, field, init_month, years, climatology_years, grid, detrend, min_years,
                     lat_min_abs, model_path, obs_path, model_attrs, obs_attrs,
                     member_subsets=None, subset_seed=0, init_years=None) -> dict[str, str]:
@@ -214,10 +229,9 @@ def _expected_attrs(*, tag, realm, field, init_month, years, climatology_years, 
         "drift": "fixed_leadtime_climatology_from_1a",
         "trend": "ensemble_mean_linear_in_start_year" if detrend else "none",
         "model_input": model_path.name,
-        "model_data_identity": str(model_attrs.get("source_data_identity", "")),
+        "model_data_identity": _input_identity(realm, model_attrs),
         "observation_input": obs_path.name,
-        "observation_data_identity": str(
-            obs_attrs.get("observation_data_identity", obs_attrs.get("source_data_identity", ""))),
+        "observation_data_identity": _input_identity(realm, obs_attrs, observation=True),
     }
     # Only non-contiguous start years add this key, so contiguous caches stay valid.
     if init_years is not None:

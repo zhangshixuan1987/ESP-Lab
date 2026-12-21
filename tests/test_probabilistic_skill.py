@@ -308,3 +308,31 @@ def test_find_model_input_picks_the_cache_holding_every_sparse_start_year(tmp_pa
     with pytest.raises(FileNotFoundError, match="start years"):
         prob_skill.find_model_input([tmp_path], "Reanalysis", "atm", "PSL", 2,
                                     init_years=sixteen + [2016], **kwargs)
+
+
+def test_land_probabilistic_identity_follows_reference_preparation():
+    """A changed land reference preparation (same raw files) must rebuild 1d scores."""
+    from esp_lab import land_input_cache
+    from workflows.leadtime_skill.probabilistic_skill import _input_identity
+
+    common = dict(
+        field="TWS", source_kind="reference", source_name="C3S_TWSA",
+        source_data_identity="sha256:raw-files", initialization_years=(1980, 2018),
+        climatology_years=(1981, 2010), ensemble_members=["EN00"], monthly_nlead=24,
+        target_grid_name="5x5deg", regridding_method="conservative",
+        output_units="mm", reference_is_anomaly=True,
+    )
+    before = land_input_cache.expected_attrs(
+        **common, reference_conversion={"scale": 1.0, "offset": 0.0})
+    after = land_input_cache.expected_attrs(
+        **common, reference_conversion={
+            "scale": 1.0, "offset": 0.0, "nominal_month_overrides": '{"2011-10-31":"2011-11"}'})
+    stored = {**before, "history": "rewritten", "date_created": "today"}
+
+    assert _input_identity("lnd", before, observation=True) != _input_identity(
+        "lnd", after, observation=True)
+    # Only the preparation contract counts, not incidental file attributes.
+    assert _input_identity("lnd", stored, observation=True) == _input_identity(
+        "lnd", before, observation=True)
+    # Other realms keep the identity their preparation step records.
+    assert _input_identity("atm", {"observation_data_identity": "x"}, observation=True) == "x"

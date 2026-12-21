@@ -287,6 +287,35 @@ def prepared_data_identity(attrs: Mapping) -> str:
     return f"sha256:{provenance_digest(dict(attrs), length=32)}"
 
 
+# Every attribute :func:`expected_attrs` can write: the full preparation contract.
+CONTRACT_ATTRS = frozenset({
+    "land_prepared_cache_version", "processing_stage", "field", "source_kind",
+    "source_name", "source_data_identity", "case_prefix", "horizontal_grid",
+    "regridding_method", "regridding_periodic", "seasonal_convention",
+    "reference_is_anomaly", "initialization_year_start", "initialization_year_end",
+    "initialization_year_count", "climatology_year_start", "climatology_year_end",
+    "ensemble_members", "ensemble_member_count", "monthly_lead_count",
+    "output_units", "unit_conversion", "reference_month_policy",
+    "initialization_month", "depth_top_m", "depth_bottom_m", "vertical_aggregation",
+})
+
+
+def prepared_file_identity(attrs: Mapping) -> str:
+    """Identity of a prepared land file from its stored preparation contract.
+
+    Unlike ``source_data_identity`` (the raw files only), this changes whenever
+    any preparation setting changes (e.g. a reference conversion or month
+    assignment), so caches built from the prepared file follow it.
+    """
+    contract = {
+        key: (value.item() if hasattr(value, "item") else value)
+        for key, value in attrs.items() if key in CONTRACT_ATTRS
+    }
+    if "source_data_identity" not in contract:
+        raise ValueError("prepared land file has no source_data_identity")
+    return prepared_data_identity(contract)
+
+
 def validate_dataset(
     dataset: xr.Dataset,
     expected: Mapping[str, str | int | float],
