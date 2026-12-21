@@ -608,3 +608,23 @@ def test_sampled_ensemble_mean_skips_a_missing_member_like_the_fixed_ensemble():
     # 1980 keeps member 2 (5.0) instead of dropping the whole year.
     expected_right = np.sqrt((25.0 + 3 * 4.0) / 4)
     assert np.isclose(result["rmse_diff"].item(), 1.0 - expected_right)
+
+
+def test_finite_ensemble_scores_both_systems_on_shared_finite_years():
+    # Ensemble-mean errors [1, NaN, 1] vs [1, 100, 1]: the paired years agree,
+    # so neither system may be preferred.
+    coords = {"Y": [1980, 1981, 1982], "L": [3], "lat": [0.0], "lon": [0.0]}
+    left_values = np.ones((3, 1, 2, 1, 1))
+    left_values[1] = np.nan
+    left = xr.DataArray(left_values, dims=("Y", "L", "M", "lat", "lon"),
+                        coords={**coords, "M": [0, 1]})
+    right_values = np.ones((3, 1, 4, 1, 1))
+    right_values[1] = 100.0
+    right = xr.DataArray(right_values, dims=("Y", "L", "M", "lat", "lon"),
+                         coords={**coords, "M": [0, 1, 2, 3]})
+
+    result = finite_ensemble_rmse_comparison_memorysafe(left, right, n_iterations=5, seed=1)
+
+    assert result["prob_left_lower_rmse"].item() == 0.5
+    assert result["rmse_diff"].item() == 0.0
+    assert result["left_better"].item() == 0.0

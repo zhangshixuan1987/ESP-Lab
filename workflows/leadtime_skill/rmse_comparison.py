@@ -34,7 +34,7 @@ LEGACY_DIRECT_RMSE_LEADS = (1, 4, 7, 10, 13, 16, 19, 22)
 SEASON_NAMES = ("DJF", "MAM", "JJA", "SON")
 OBS_ALIGNMENT_VERSION = "exact_year_month_nan_boundary_v2"
 DIRECT_RMSE_CALCULATION_VERSION = "ensemble_mean_then_year_rmse_v2"
-RMSE_SIGNIFICANCE_VERSION = "fixed_years_matched_ensemble_ties_half_finite_nanmembers_v4"
+RMSE_SIGNIFICANCE_VERSION = "shared_finite_years_matched_ensemble_ties_half_nanmembers_v5"
 
 
 def safe_model_name(model):
@@ -641,32 +641,30 @@ def finite_ensemble_rmse_comparison_memorysafe(
 
         fixed = left if larger_side == "right" else right
         larger = right if larger_side == "right" else left
-        fixed_rmse = np.sqrt(
-            _nanmean_preserve_missing(
-                _nanmean_preserve_missing(fixed, axis=1) ** 2,
-                axis=0,
-            )
-        )
+        # NaN-aware ensemble means over members: (Y, lat, lon).
+        fixed_mean = _nanmean_preserve_missing(fixed, axis=1)
 
+        fixed_rmse = []
         sampled_rmse = []
         for members in member_indices:
-            # Same NaN-aware member mean as the fixed ensemble.
             sampled_mean = _nanmean_preserve_missing(larger[:, members], axis=1)
-            sampled_rmse.append(
-                np.sqrt(_nanmean_preserve_missing(sampled_mean ** 2, axis=0))
-            )
+            # Score both systems on the same verification years: those where
+            # both ensemble-mean errors are finite for this draw.
+            shared = np.isfinite(fixed_mean) & np.isfinite(sampled_mean)
+            fixed_rmse.append(np.sqrt(_nanmean_preserve_missing(
+                np.where(shared, fixed_mean ** 2, np.nan), axis=0)))
+            sampled_rmse.append(np.sqrt(_nanmean_preserve_missing(
+                np.where(shared, sampled_mean ** 2, np.nan), axis=0)))
+        fixed_rmse = np.asarray(fixed_rmse)
         sampled_rmse = np.asarray(sampled_rmse)
 
         if larger_side == "right":
-            left_rmse = fixed_rmse
-            right_rmse = sampled_rmse
-            prob_left_lower = _finite_comparison_probability(left_rmse, right_rmse)
-            diff = left_rmse - _nanmean_preserve_missing(right_rmse, axis=0)
+            left_rmse, right_rmse = fixed_rmse, sampled_rmse
         else:
-            left_rmse = sampled_rmse
-            right_rmse = fixed_rmse
-            prob_left_lower = _finite_comparison_probability(left_rmse, right_rmse)
-            diff = _nanmean_preserve_missing(left_rmse, axis=0) - right_rmse
+            left_rmse, right_rmse = sampled_rmse, fixed_rmse
+        prob_left_lower = _finite_comparison_probability(left_rmse, right_rmse)
+        # Mean paired difference over draws (each draw on its shared years).
+        diff = _nanmean_preserve_missing(left_rmse - right_rmse, axis=0)
 
         p_two = (2.0 * np.minimum(prob_left_lower, 1.0 - prob_left_lower)).clip(0, 1)
         coords = {"lat": left_err["lat"].values, "lon": left_err["lon"].values}
@@ -695,7 +693,8 @@ def finite_ensemble_rmse_comparison_memorysafe(
     ds_out.attrs.update(
         resampling_method=(
             "Fixed smaller ensemble; larger ensemble sampled without replacement "
-            "to matched size; years held fixed"
+            "to matched size; years held fixed and restricted, per draw, to "
+            "those where both ensemble-mean errors are finite"
         ),
         larger_ensemble_side=larger_side,
         left_ensemble_size=int(left_nmem),
