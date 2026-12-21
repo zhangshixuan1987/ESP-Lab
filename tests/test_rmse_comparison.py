@@ -578,3 +578,33 @@ def test_identical_errors_are_not_significant():
     )
     assert significance["right_better"].item() == 0.0
     assert significance["p_two_sided_resampling"].item() == 1.0
+
+
+def test_infinite_rmse_iterations_are_excluded():
+    # Zero observed variability gives infinite normalized RMSE; such pairs carry no evidence.
+    left = xr.DataArray([1.0, 1.0, np.inf], dims="iteration")
+    right = xr.DataArray([2.0, 2.0, 1.0], dims="iteration")
+
+    assert rmse_comparison_fraction(left, right).item() == 1.0
+    assert np.isnan(rmse_comparison_fraction(
+        xr.DataArray([np.inf], dims="iteration"), xr.DataArray([1.0], dims="iteration")).item())
+
+
+def test_sampled_ensemble_mean_skips_a_missing_member_like_the_fixed_ensemble():
+    coords = {"Y": [1980, 1981, 1982, 1983], "L": [3], "lat": [0.0], "lon": [0.0]}
+    left = xr.DataArray(
+        np.ones((4, 1, 2, 1, 1)), dims=("Y", "L", "M", "lat", "lon"),
+        coords={**coords, "M": [0, 1]},
+    )
+    values = np.full((4, 1, 4, 1, 1), 2.0)
+    values[0, 0, 2] = 5.0      # sampled member 2 in 1980
+    values[0, 0, 3] = np.nan   # sampled member 3 missing in 1980
+    right = xr.DataArray(values, dims=("Y", "L", "M", "lat", "lon"),
+                         coords={**coords, "M": [0, 1, 2, 3]})
+
+    result = finite_ensemble_rmse_comparison_memorysafe(
+        left, right, n_iterations=1, member_indices=[[2, 3]])
+
+    # 1980 keeps member 2 (5.0) instead of dropping the whole year.
+    expected_right = np.sqrt((25.0 + 3 * 4.0) / 4)
+    assert np.isclose(result["rmse_diff"].item(), 1.0 - expected_right)

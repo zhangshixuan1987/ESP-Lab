@@ -68,7 +68,7 @@ ATMOSPHERIC_VARIABLES: dict[str, dict[str, Any]] = {
 
 LAND_REFERENCES: dict[str, dict[str, Any]] = {
     "H2OSNO": {
-        "path": "/global/cfs/cdirs/e3sm/zhan391/data/C3S_SWE/1x1/monthly/swe_*.nc",
+        "path": f"{env_paths.data_root()}/C3S_SWE/1x1/monthly/swe_*.nc",
         "variable": "swe", "product": "C3S_SWE",
         "documentation": "Copernicus Climate Change Service snow water equivalent",
         "source_revision": "c3s_swe_archive_2026-08-26",
@@ -80,7 +80,7 @@ LAND_REFERENCES: dict[str, dict[str, Any]] = {
         "restrict_model_to_reference_months": True,
     },
     "TWS": {
-        "path": "/global/cfs/cdirs/e3sm/zhan391/data/C3S_TWSA/1x1/monthly/twsa_*.nc",
+        "path": f"{env_paths.data_root()}/C3S_TWSA/1x1/monthly/twsa_*.nc",
         "variable": "twsa", "product": "C3S_TWSA",
         "documentation": "C3S terrestrial water storage anomaly v1.0; doi:10.5880/GFZ.C3S_TWSA_v1.0",
         "source_revision": "c3s_twsa_v1.0_archive_2026-09-09",
@@ -91,7 +91,7 @@ LAND_REFERENCES: dict[str, dict[str, Any]] = {
         "restrict_model_to_reference_months": True,
     },
     "H2OSOI": {
-        "path": "/global/cfs/cdirs/e3sm/zhan391/data/CPC_SOM/1x1/monthly/soilw_*.nc",
+        "path": f"{env_paths.data_root()}/CPC_SOM/1x1/monthly/soilw_*.nc",
         "variable": "soilw", "product": "CPC_Soil_Moisture_V2",
         "documentation": "https://www.cpc.ncep.noaa.gov/soilmst/descrip.htm",
         "source_revision": "cpc_soil_moisture_v2_archive_2026-08-26",

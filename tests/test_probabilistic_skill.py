@@ -336,3 +336,15 @@ def test_land_probabilistic_identity_follows_reference_preparation():
         "lnd", before, observation=True)
     # Other realms keep the identity their preparation step records.
     assert _input_identity("atm", {"observation_data_identity": "x"}, observation=True) == "x"
+
+
+def test_lead_season_labels_follow_native_leads_when_seasons_are_dropped():
+    from esp_lab.leadtime_plot_utils import seasonal_label
+    from workflows.leadtime_skill import probabilistic_figures as figures
+
+    data = xr.Dataset(coords={"L": [9, 12, 21, 24]})   # e.g. snow: seasons 1-2, 5-6 dropped
+    ticks = figures.lead_season_ticks(data, 11)
+
+    assert [tick.split(":")[0] for tick in ticks] == ["3", "4", "7", "8"]
+    assert ticks[0] == f"3:{seasonal_label(11, 7)}"
+    assert figures.lead_season(3) == 1

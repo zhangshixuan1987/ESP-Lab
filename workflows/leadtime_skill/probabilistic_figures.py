@@ -115,10 +115,19 @@ def monthly_lead(lead_coordinate) -> int:
     return int(lead_coordinate) - 2
 
 
+def lead_season(lead_coordinate) -> int:
+    """Lead-season number of a seasonal lead coordinate (L=3 -> 1, L=9 -> 3).
+
+    Taken from the coordinate itself, so it stays right when some lead seasons
+    were dropped (e.g. snow seasons without reference data).
+    """
+    return int(lead_coordinate) // 3
+
+
 def lead_season_ticks(data, init_month: int) -> list[str]:
-    """2a-style tick labels ``1:JJA`` for consecutive lead seasons."""
-    return [f"{i}:{seasonal_label(init_month, monthly_lead(lead))}"
-            for i, lead in enumerate(np.atleast_1d(data["L"].values), start=1)]
+    """2a-style tick labels ``1:JJA`` numbered by the native lead season."""
+    return [f"{lead_season(lead)}:{seasonal_label(init_month, monthly_lead(lead))}"
+            for lead in np.atleast_1d(data["L"].values)]
 
 
 def filled_leads(datasets, variable: str, max_leads: int | None = None) -> list[int]:
@@ -478,7 +487,7 @@ def plot_rank_histograms(
                           linewidth=s["line_width"] * 1.2, zorder=3)
             lead = monthly_lead(ref["L"].values[pos])
             ax.set_title(f"({chr(97 + row * len(positions) + col)}) {INIT_MONTH_NAMES[month]} init, "
-                         f"lead {pos + 1}: {seasonal_label(month, lead)}", loc="left", fontsize=s["font_size"])
+                         f"lead {lead_season(ref['L'].values[pos])}: {seasonal_label(month, lead)}", loc="left", fontsize=s["font_size"])
             ax.set_xlim(0, 1)
             ax.set_ylim(max(0.0, 1.0 - half), 1.0 + half)
             ax.set_xticks([0.0, 0.25, 0.5, 0.75, 1.0])
@@ -540,7 +549,7 @@ def plot_reliability(
             ref = next(ds for (l, m), ds in scores.items() if m == month)
             lead = monthly_lead(ref["L"].values[pos])
             ax.set_title(f"({chr(97 + row * len(columns) + col)}) {INIT_MONTH_NAMES[month]} init, "
-                         f"{pos + 1}:{seasonal_label(month, lead)}", loc="left", fontsize=s["font_size"] * 0.95)
+                         f"{lead_season(ref['L'].values[pos])}:{seasonal_label(month, lead)}", loc="left", fontsize=s["font_size"] * 0.95)
             ax.set_xlim(0, 1)
             ax.set_ylim(0, 1)
             ax.set_aspect("equal")
@@ -623,7 +632,7 @@ def plot_paired_differences(
 
 __all__ = [
     "CASE_DIFFERENCE", "CURVES", "CURVE_METRICS", "DIFFERENCE_METRICS", "METRICS", "OVERVIEW",
-    "conus_fields", "conus_levels", "filled_leads", "lead_season_ticks", "monthly_lead", "ordered_systems",
+    "conus_fields", "conus_levels", "filled_leads", "lead_season", "lead_season_ticks", "monthly_lead", "ordered_systems",
     "pair_style", "plot_case_difference", "plot_paired_differences", "plot_rank_histograms", "plot_regional_scores",
     "plot_reliability", "plot_score_overview",
 ]

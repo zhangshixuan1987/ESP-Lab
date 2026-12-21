@@ -963,3 +963,20 @@ def test_lead_labels_do_not_overlap_when_points_cluster():
     assert min(gaps) > 7.0                                  # no two numbers on top of each other
     assert np.hypot(*(labels - points).T).max() < 40.0      # each stays near its marker
     assert np.array_equal(_repel_label_offsets(points), _repel_label_offsets(points))  # deterministic
+
+
+def test_land_teleconnection_references_follow_esp_lab_data_root(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "from workflows.diagnostics.teleconnection_inputs import LAND_REFERENCES as R;"
+        "print('\\n'.join(cfg['path'] for cfg in R.values()))"
+    )
+    env = {**os.environ, "ESP_LAB_DATA_ROOT": str(tmp_path)}
+    out = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True,
+        cwd=Path(__file__).parents[1],
+    ).stdout.split()
+    assert out and all(path.startswith(f"{tmp_path}/") for path in out)

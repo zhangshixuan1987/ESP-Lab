@@ -34,7 +34,7 @@ LEGACY_DIRECT_RMSE_LEADS = (1, 4, 7, 10, 13, 16, 19, 22)
 SEASON_NAMES = ("DJF", "MAM", "JJA", "SON")
 OBS_ALIGNMENT_VERSION = "exact_year_month_nan_boundary_v2"
 DIRECT_RMSE_CALCULATION_VERSION = "ensemble_mean_then_year_rmse_v2"
-RMSE_SIGNIFICANCE_VERSION = "fixed_years_matched_ensemble_ties_half_v3"
+RMSE_SIGNIFICANCE_VERSION = "fixed_years_matched_ensemble_ties_half_finite_nanmembers_v4"
 
 
 def safe_model_name(model):
@@ -203,7 +203,7 @@ def rmse_comparison_fraction(left_rmse, right_rmse, *, iteration_dim="iteration"
     give 0.5 (no preference) and P(left lower) + P(right lower) = 1.
     """
     left_rmse, right_rmse = xr.broadcast(left_rmse, right_rmse)
-    valid = left_rmse.notnull() & right_rmse.notnull()
+    valid = np.isfinite(left_rmse) & np.isfinite(right_rmse)
     wins = (
         (left_rmse < right_rmse).astype("float64")
         + 0.5 * (left_rmse == right_rmse).astype("float64")
@@ -650,7 +650,8 @@ def finite_ensemble_rmse_comparison_memorysafe(
 
         sampled_rmse = []
         for members in member_indices:
-            sampled_mean = larger[:, members].mean(axis=1)
+            # Same NaN-aware member mean as the fixed ensemble.
+            sampled_mean = _nanmean_preserve_missing(larger[:, members], axis=1)
             sampled_rmse.append(
                 np.sqrt(_nanmean_preserve_missing(sampled_mean ** 2, axis=0))
             )
